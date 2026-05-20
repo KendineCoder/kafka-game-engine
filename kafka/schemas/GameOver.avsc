@@ -1,0 +1,11 @@
+{
+  "namespace": "rotr.events",
+  "type": "record",
+  "name": "GameOver",
+  "fields": [
+    {"name": "winner", "type": "string"},
+    {"name": "cause", "type": "string"},
+    {"name": "turn", "type": "int"},
+    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+  ]
+}

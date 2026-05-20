@@ -1,0 +1,184 @@
+:root {
+    --bg-color: #121212;
+    --panel-bg: #1e1e1e;
+    --text-primary: #e0e0e0;
+    --text-secondary: #aaaaaa;
+    --accent: #d4af37; /* Gold */
+    --accent-hover: #b5952f;
+    --danger: #cf6679;
+    --free-peoples: #4caf50;
+    --shadow: #bb86fc;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    font-family: 'Inter', sans-serif;
+    background-color: var(--bg-color);
+    color: var(--text-primary);
+}
+
+#app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+}
+
+header {
+    background-color: var(--panel-bg);
+    padding: 1rem 2rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #333;
+}
+
+header h1 {
+    margin: 0;
+    font-size: 1.5rem;
+    color: var(--accent);
+}
+
+.controls select, .controls button {
+    padding: 0.5rem;
+    margin-right: 1rem;
+    background-color: #333;
+    color: white;
+    border: 1px solid #555;
+    border-radius: 4px;
+}
+
+.controls button {
+    background-color: var(--accent);
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.controls button:hover {
+    background-color: var(--accent-hover);
+}
+
+main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+}
+
+#map-container {
+    flex: 2;
+    padding: 1rem;
+    border-right: 1px solid #333;
+    display: flex;
+    flex-direction: column;
+}
+
+#map {
+    flex: 1;
+    background-color: #1a1a1a;
+    border-radius: 8px;
+    position: relative;
+    overflow: auto;
+    border: 1px solid #333;
+}
+
+aside {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--panel-bg);
+    padding: 1rem;
+    overflow-y: auto;
+}
+
+section {
+    margin-bottom: 2rem;
+}
+
+section h2 {
+    font-size: 1.2rem;
+    border-bottom: 1px solid #444;
+    padding-bottom: 0.5rem;
+    margin-top: 0;
+}
+
+form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+form select, form input, form button {
+    padding: 0.5rem;
+    border-radius: 4px;
+    border: 1px solid #444;
+    background: #2a2a2a;
+    color: white;
+}
+
+form button {
+    background-color: var(--accent);
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+    margin-top: 0.5rem;
+}
+
+#log-list {
+    list-style-type: none;
+    padding: 0;
+    margin: 0;
+    font-family: monospace;
+    font-size: 0.9rem;
+}
+
+#log-list li {
+    padding: 0.3rem 0;
+    border-bottom: 1px solid #333;
+}
+
+.log-time {
+    color: var(--text-secondary);
+    margin-right: 0.5rem;
+}
+
+/* Map Styles */
+.map-node {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    cursor: pointer;
+    box-shadow: 0 0 10px rgba(0,0,0,0.8);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    color: white;
+    font-size: 0.8rem;
+    font-weight: bold;
+    text-shadow: 1px 1px 2px black;
+    white-space: nowrap;
+    text-indent: 30px;
+}
+
+.map-node:hover {
+    transform: translate(-50%, -50%) scale(1.2);
+    box-shadow: 0 0 15px rgba(255,255,255,0.5);
+}
+
+.map-node.free-peoples {
+    background-color: var(--free-peoples);
+    border: 2px solid #fff;
+}
+
+.map-node.shadow {
+    background-color: var(--danger);
+    border: 2px solid #000;
+}
+
+.map-node.neutral {
+    background-color: #888;
+    border: 2px solid #444;
+}

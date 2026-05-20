@@ -1,0 +1,51 @@
+{
+  "namespace": "rotr.events",
+  "type": "record",
+  "name": "WorldStateSnapshot",
+  "fields": [
+    {"name": "turn", "type": "int"},
+    {"name": "regions", "type": {
+      "type": "array",
+      "items": {
+        "type": "record",
+        "name": "RegionState",
+        "fields": [
+          {"name": "regionId", "type": "string"},
+          {"name": "controlledBy", "type": "string"},
+          {"name": "threatLevel", "type": "int"},
+          {"name": "fortified", "type": "boolean"},
+          {"name": "fortifyTurns", "type": "int"}
+        ]
+      }
+    }},
+    {"name": "units", "type": {
+      "type": "array",
+      "items": {
+        "type": "record",
+        "name": "UnitState",
+        "fields": [
+          {"name": "unitId", "type": "string"},
+          {"name": "region", "type": "string"},
+          {"name": "strength", "type": "int"},
+          {"name": "status", "type": "string"},
+          {"name": "respawnTurns", "type": "int"},
+          {"name": "cooldown", "type": "int"}
+        ]
+      }
+    }},
+    {"name": "paths", "type": {
+      "type": "array",
+      "items": {
+        "type": "record",
+        "name": "PathState",
+        "fields": [
+          {"name": "pathId", "type": "string"},
+          {"name": "status", "type": "string"},
+          {"name": "surveillanceLevel", "type": "int"},
+          {"name": "tempOpenTurns", "type": "int"}
+        ]
+      }
+    }},
+    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+  ]
+}

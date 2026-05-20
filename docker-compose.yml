@@ -1,0 +1,136 @@
+version: '3.8'
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    hostname: zookeeper
+    container_name: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    hostname: kafka
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.5.0
+    hostname: schema-registry
+    container_name: schema-registry
+    depends_on:
+      - kafka
+    ports:
+      - "8081:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'kafka:29092'
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+
+  init-kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    depends_on:
+      - kafka
+    entrypoint: [ '/bin/sh', '-c' ]
+    command: |
+      "
+      # blocks until kafka is reachable
+      kafka-topics --bootstrap-server kafka:29092 --list
+      
+      echo -e 'Creating kafka topics'
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.orders.raw --partitions 3 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=3600000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.orders.validated --partitions 6 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=3600000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.events.unit --partitions 6 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=604800000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.events.region --partitions 6 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=604800000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.events.path --partitions 6 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=604800000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.session --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.broadcast --partitions 1 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=3600000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.ring.position --partitions 1 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=3600000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.ring.detection --partitions 2 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=3600000
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic game.dlq --partitions 3 --replication-factor 1 --config cleanup.policy=delete --config retention.ms=604800000
+      
+      echo -e 'Successfully created the following topics:'
+      kafka-topics --bootstrap-server kafka:29092 --list
+      "
+
+  akka-node-1:
+    build: 
+      context: .
+      dockerfile: option-a/Dockerfile
+    container_name: akka-node-1
+    hostname: akka-node-1
+    depends_on:
+      - init-kafka
+      - schema-registry
+    ports:
+      - "8080:8080" # REST API
+      - "2551:2551" # Akka Remoting
+    environment:
+      - AKKA_CLUSTER_SEED_NODES=akka://RotrSystem@akka-node-1:2551
+      - AKKA_REMOTING_PORT=2551
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+    volumes:
+      - ./config:/app/config
+      - akka-leveldb-1:/app/snapshots
+
+  akka-node-2:
+    build: 
+      context: .
+      dockerfile: option-a/Dockerfile
+    container_name: akka-node-2
+    hostname: akka-node-2
+    depends_on:
+      - akka-node-1
+    ports:
+      - "8082:8080"
+      - "2552:2552"
+    environment:
+      - AKKA_CLUSTER_SEED_NODES=akka://RotrSystem@akka-node-1:2551
+      - AKKA_REMOTING_PORT=2552
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+    volumes:
+      - ./config:/app/config
+      - akka-leveldb-2:/app/snapshots
+
+  akka-node-3:
+    build: 
+      context: .
+      dockerfile: option-a/Dockerfile
+    container_name: akka-node-3
+    hostname: akka-node-3
+    depends_on:
+      - akka-node-1
+    ports:
+      - "8083:8080"
+      - "2553:2553"
+    environment:
+      - AKKA_CLUSTER_SEED_NODES=akka://RotrSystem@akka-node-1:2551
+      - AKKA_REMOTING_PORT=2553
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+    volumes:
+      - ./config:/app/config
+      - akka-leveldb-3:/app/snapshots
+
+volumes:
+  akka-leveldb-1:
+  akka-leveldb-2:
+  akka-leveldb-3:
