@@ -293,6 +293,7 @@ form select:focus, form input:focus {
     font-family: 'Inter', sans-serif;
     font-size: 0.85rem;
     overflow-y: auto;
+    max-height: 300px;
     flex: 1;
     padding-right: 5px;
 }
