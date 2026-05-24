@@ -85,18 +85,45 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     startBtn.addEventListener('click', () => {
-        const mode = 'HVH';
-        fetch('http://localhost:8080/game/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode })
+        logEvent('System', 'Restarting backend system...');
+        
+        // Reset local UI state
+        currentTurn = 0;
+        turnDisplay.innerText = "0";
+        Object.keys(unitDb).forEach(uId => {
+            const u = unitDb[uId];
+            if (u.startRegion) {
+                moveUnitIconOnMap(uId, u.startRegion);
+            }
+        });
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+
+        fetch('http://localhost:8090/reset', {
+            method: 'POST'
         })
-        .then(res => res.text())
-        .then(msg => {
-            logEvent('System', msg);
+        .then(res => res.json())
+        .then(data => {
+            logEvent('System', 'System reset initiated. Please wait 15-20 seconds for the backend to come online.');
+            logEvent('System', 'A new game session will be connected automatically when ready...');
+            
+            setTimeout(() => {
+                logEvent('System', 'Connecting to new game session...');
+                connectSSE();
+                fetch('http://localhost:8080/game/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: 'HVH' })
+                });
+            }, 20000);
+        })
+        .catch(err => {
+            logEvent('Error', 'Failed to trigger reset. Is the reset-server.js running on port 8090?');
+            logEvent('System', 'Fallback: Connecting to existing game session...');
             connectSSE();
-        })
-        .catch(err => logEvent('Error', 'Failed to start game. Is backend running?'));
+        });
     });
 
     // Filter units based on player side

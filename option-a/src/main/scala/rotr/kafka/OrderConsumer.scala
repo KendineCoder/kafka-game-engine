@@ -241,16 +241,11 @@ object OrderConsumer {
 
                         // Step 12 & 13: WorldStateActor Turn processing
                         try {
-                            val processResult = sharding.entityRefFor(WorldStateActor.TypeKey, "singleton").ask(ref => WorldStateActor.ProcessTurn(OrderConsumerState.currentTurn, orders, ref))(akka.util.Timeout(10.seconds))
-                            val res = scala.concurrent.Await.result(processResult, 10.seconds)
-                            system.log.info(s"Turn ${OrderConsumerState.currentTurn} processed. Server actual turn: ${res.turn}")
+                            val processResult = sharding.entityRefFor(WorldStateActor.TypeKey, "singleton").ask[rotr.actors.WorldStateActor.Confirmation](ref => WorldStateActor.ProcessTurn(OrderConsumerState.currentTurn, ref))(akka.util.Timeout(10.seconds))
+                            val res = scala.concurrent.Await.result(processResult, 10.seconds).asInstanceOf[rotr.actors.WorldStateActor.TurnProcessed]
                             
-                            // Sync currentTurn with what the WorldStateActor says, in case we just restarted
-                            if (OrderConsumerState.currentTurn < res.turn) {
-                                OrderConsumerState.currentTurn = res.turn
-                            } else {
-                                OrderConsumerState.currentTurn += 1
-                            }
+                            OrderConsumerState.currentTurn = res.turn
+                            system.log.info(s"Turn processed. Server actual next turn: ${res.turn}")
                         } catch {
                             case e: Exception =>
                                 system.log.error("Exception during turn processing! Turn aborted but stream will continue.", e)

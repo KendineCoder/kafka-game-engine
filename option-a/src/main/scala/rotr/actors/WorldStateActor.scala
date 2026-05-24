@@ -121,7 +121,7 @@ object WorldStateActor {
 
            Effect.persist(List(TurnCompleted(turn), go)).thenRun { newState: State =>
               sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.ResetExposed(ctx.system.ignoreRef)
-           }.thenReply(replyTo)(_ => TurnProcessed(turn))
+           }.thenReply(replyTo)(_ => TurnProcessed(turn + 1))
         } else {
            val schemaStr = """{"type":"record","name":"WorldStateSnapshot","fields":[{"name":"turn","type":"int"},{"name":"ringBearer","type":{"type":"record","name":"RB","fields":[{"name":"trueRegion","type":"string"},{"name":"exposed","type":"boolean"}]}}]}"""
            val schema = new Schema.Parser().parse(schemaStr)
@@ -138,7 +138,7 @@ object WorldStateActor {
 
            Effect.persist(TurnCompleted(turn)).thenRun { newState: State =>
               sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.ResetExposed(ctx.system.ignoreRef)
-           }.thenReply(replyTo)(_ => TurnProcessed(turn))
+           }.thenReply(replyTo)(_ => TurnProcessed(turn + 1))
         }
 
       case GetWorldState(replyTo) =>

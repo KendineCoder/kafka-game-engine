@@ -19,7 +19,10 @@ object EventProducer {
   def init(schemaRegistryUrl: String, bootstrapServers: String)(implicit system: ActorSystem[_]): Unit = {
     val serializer = new KafkaAvroSerializer()
     serializer.configure(
-      java.util.Collections.singletonMap("schema.registry.url", schemaRegistryUrl),
+      java.util.Map.of(
+        "schema.registry.url", schemaRegistryUrl,
+        "value.subject.name.strategy", "io.confluent.kafka.serializers.subject.TopicRecordNameStrategy"
+      ),
       false
     )
 

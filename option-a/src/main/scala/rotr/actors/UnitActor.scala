@@ -81,7 +81,7 @@ object UnitActor {
   }
 
   private def handleCommand(state: State, command: Command, config: UnitConfig): ReplyEffect[Event, State] = {
-    if (state.status == "DESTROYED") {
+    if (state.status == "DESTROYED" && !command.isInstanceOf[GetState]) {
       return Effect.reply(command.asInstanceOf[{def replyTo: ActorRef[Confirmation]}].replyTo)(Rejected("Unit is destroyed"))
     }
     

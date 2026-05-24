@@ -207,7 +207,7 @@ object ApiRouter {
             val consumerSettings = ConsumerSettings(system, new StringDeserializer, deserializer.asInstanceOf[org.apache.kafka.common.serialization.Deserializer[GenericRecord]])
               .withBootstrapServers(bootstrapServers)
               .withGroupId(java.util.UUID.randomUUID().toString)
-              .withProperty(org.apache.kafka.clients.consumer.ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest")
+              .withProperty(org.apache.kafka.clients.consumer.ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
 
             val events = Consumer.plainSource(consumerSettings, Subscriptions.topics("game.broadcast"))
               .map { msg =>
