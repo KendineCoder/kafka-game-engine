@@ -11,9 +11,8 @@ RUN sbt update
 COPY option-a/src /app/src
 RUN sbt stage
 
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jre
 WORKDIR /app
-RUN apk add --no-cache bash
 COPY --from=builder /app/target/universal/stage /app
 EXPOSE 8080 2551 2552 2553
 ENTRYPOINT ["/app/bin/ring-of-the-middle-earth"]

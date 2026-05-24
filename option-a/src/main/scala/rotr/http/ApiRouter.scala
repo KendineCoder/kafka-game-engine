@@ -20,12 +20,16 @@ import rotr.kafka.EventProducer
 import akka.http.scaladsl.model.headers._
 import akka.http.scaladsl.model.HttpMethods._
 import org.apache.avro.generic.GenericData
+import akka.cluster.sharding.typed.scaladsl.ClusterSharding
+import rotr.actors.RingBearerActor
+import akka.util.Timeout
+import scala.concurrent.Future
 
 object ApiRouter {
   implicit val startRequestFormat: RootJsonFormat[StartRequest] = jsonFormat1(StartRequest)
   implicit val orderRequestFormat: RootJsonFormat[OrderRequest] = jsonFormat5(OrderRequest)
 
-  def routes()(implicit system: ActorSystem[_]): Route = {
+  def routes(schemaRegistryUrl: String, bootstrapServers: String, allUnits: Map[String, rotr.models.UnitConfig])(implicit system: ActorSystem[_]): Route = {
     import akka.http.scaladsl.marshalling.sse.EventStreamMarshalling._
     
     val corsHeaders = List(
@@ -48,7 +52,15 @@ object ApiRouter {
       } ~
       path("state") {
         get {
-          complete("World state")
+          parameters("side".as[String].?) { sideOpt =>
+            val side = sideOpt.getOrElse("FREE_PEOPLES")
+            val sharding = ClusterSharding(system)
+            implicit val timeout: Timeout = 3.seconds
+            onSuccess(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))) { rbState =>
+              val region = if (side == "SHADOW" && !rbState.exposed) "" else rbState.trueRegion
+              complete(s"""{"ring-bearer":{"currentRegion":"$region"}}""")
+            }
+          }
         }
       }
     } ~
@@ -56,9 +68,23 @@ object ApiRouter {
       post {
         entity(as[OrderRequest]) { req =>
           // Publish to game.orders.raw using EventProducer
-          // Placeholder for schema-based generic record creation
-          val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse("{\"type\":\"record\",\"name\":\"Dummy\",\"fields\":[]}"))
-          EventProducer.publish("game.orders.raw", req.playerId, record)
+          val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
+            {"name": "playerId", "type": "string"},
+            {"name": "unitId", "type": "string"},
+            {"name": "orderType", "type": "string"},
+            {"name": "payload", "type": "bytes"},
+            {"name": "turn", "type": "int"},
+            {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+          ]}"""
+          val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+          record.put("playerId", req.playerId)
+          record.put("unitId", req.unitId)
+          record.put("orderType", req.orderType)
+          record.put("payload", java.nio.ByteBuffer.wrap(req.payload.getBytes("UTF-8")))
+          record.put("turn", req.turn)
+          record.put("timestamp", System.currentTimeMillis())
+          val key = if (req.orderType == "END_TURN") "SYSTEM_TURN_SYNC" else req.playerId
+          EventProducer.publish("game.orders.validated", key, record)
           complete("202 Accepted")
         }
       }
@@ -75,27 +101,144 @@ object ApiRouter {
     pathPrefix("analysis") {
       path("routes") {
         get {
-          // Pipeline 1 result (Light Side)
-          complete("Route Risk Analysis - Calculated from WorldState")
+          val sharding = ClusterSharding(system)
+          implicit val timeout: Timeout = 3.seconds
+          import system.executionContext
+          
+          val routesMap = Map(
+            "Route 1 (Fellowship)" -> (List("the-shire", "bree", "weathertop", "rivendell", "moria", "lothlorien", "emyn-muil", "ithilien", "cirith-ungol", "mount-doom"),
+                                       List("shire-to-bree", "bree-to-weathertop", "weathertop-to-rivendell", "rivendell-to-moria", "moria-to-lothlorien", "lothlorien-to-emyn-muil", "emyn-muil-to-ithilien", "ithilien-to-cirith-ungol", "cirith-ungol-to-mount-doom")),
+            "Route 2 (Northern Bypass)" -> (List("the-shire", "bree", "rivendell", "lothlorien", "emyn-muil", "dead-marshes", "ithilien", "cirith-ungol", "mount-doom"),
+                                            List("shire-to-bree", "bree-to-rivendell", "rivendell-to-lothlorien", "lothlorien-to-emyn-muil", "emyn-muil-to-dead-marshes", "dead-marshes-to-ithilien", "ithilien-to-cirith-ungol", "cirith-ungol-to-mount-doom")),
+            "Route 3 (Dark Route)" -> (List("the-shire", "bree", "rivendell", "lothlorien", "emyn-muil", "dead-marshes", "mordor", "mount-doom"),
+                                       List("shire-to-bree", "bree-to-rivendell", "rivendell-to-lothlorien", "lothlorien-to-emyn-muil", "emyn-muil-to-dead-marshes", "dead-marshes-to-mordor", "mordor-to-mount-doom")),
+            "Route 4 (Southern Corridor)" -> (List("the-shire", "tharbad", "fords-of-isen", "edoras", "minas-tirith", "osgiliath", "minas-morgul", "cirith-ungol", "mount-doom"),
+                                              List("shire-to-tharbad", "tharbad-to-fords-of-isen", "fords-of-isen-to-edoras", "edoras-to-minas-tirith", "minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul", "minas-morgul-to-cirith-ungol", "cirith-ungol-to-mount-doom"))
+          )
+          
+          val nazgulIds = allUnits.values.filter(_.unitClass == "Nazgul").map(_.id).toList
+          val nazgulsF = Future.sequence(nazgulIds.map(u => sharding.entityRefFor(rotr.actors.UnitActor.TypeKey, u).ask(ref => rotr.actors.UnitActor.GetState(ref))))
+          
+          val futureScores = nazgulsF.flatMap { nazguls =>
+              val nazgulLocations = nazguls.map(_.region).filter(_.nonEmpty)
+              
+              Future.sequence(routesMap.map { case (name, (regions, paths)) =>
+                  val regionStatesF = Future.sequence(regions.map(r => sharding.entityRefFor(rotr.actors.RegionActor.TypeKey, r).ask(ref => rotr.actors.RegionActor.GetState(ref))))
+                  val pathStatesF = Future.sequence(paths.map(p => sharding.entityRefFor(rotr.actors.PathActor.TypeKey, p).ask(ref => rotr.actors.PathActor.GetState(ref))))
+                  
+                  for {
+                      rs <- regionStatesF
+                      ps <- pathStatesF
+                  } yield {
+                      val sumThreatLevel = rs.map(_.threatLevel).sum
+                      val sumSurvLevel = ps.map(_.surveillanceLevel).sum
+                      val countBlocked = ps.count(_.status == "BLOCKED")
+                      val countThreatened = ps.count(_.status == "THREATENED")
+                      val nazgulProximity = regions.count(r => nazgulLocations.contains(r))
+                      
+                      val riskScore = sumThreatLevel + (sumSurvLevel * 3) + (countBlocked * 5) + (countThreatened * 2) + (nazgulProximity * 2)
+                      s"""{"name": "$name", "riskScore": $riskScore, "blockedPaths": $countBlocked, "threatenedPaths": $countThreatened, "nazgulProximity": $nazgulProximity}"""
+                  }
+              })
+          }
+          
+          onSuccess(futureScores) { scores =>
+              complete(s"""{ "routes": [ ${scores.mkString(",")} ] }""")
+          }
         }
       } ~
       path("intercept") {
         get {
-          // Pipeline 2 result (Dark Side)
-          complete("Interception Plan Analysis - Calculated from WorldState")
+          val sharding = ClusterSharding(system)
+          implicit val timeout: Timeout = 3.seconds
+          import system.executionContext
+          
+          val nazgulIds = allUnits.values.filter(_.unitClass == "Nazgul").map(_.id).toList
+          val nazgulsF = Future.sequence(nazgulIds.map(u => sharding.entityRefFor(rotr.actors.UnitActor.TypeKey, u).ask(ref => rotr.actors.UnitActor.GetState(ref))))
+          val rbF = sharding.entityRefFor(rotr.actors.RingBearerActor.TypeKey, "singleton").ask(ref => rotr.actors.RingBearerActor.GetState(ref))
+          
+          val routesMap = Map(
+            "Route 1 (Fellowship)" -> 13,
+            "Route 2 (Northern Bypass)" -> 12,
+            "Route 3 (Dark Route)" -> 12,
+            "Route 4 (Southern Corridor)" -> 13
+          )
+          
+          onSuccess(for {
+              nazguls <- nazgulsF
+              rb <- rbF
+          } yield (nazguls, rb)) { case (nazguls, rb) =>
+              
+              val intercepts = nazguls.flatMap { n =>
+                  routesMap.map { case (route, routeLength) =>
+                      // Simplified intercept calculation mapping
+                      val rbTurnsToReach = routeLength - rb.routeIdx
+                      val turnsToIntercept = if (n.region == rb.trueRegion) 0 else 2 
+                      val interceptWindow = rbTurnsToReach - turnsToIntercept
+                      val score = if (interceptWindow >= 0) 1.0 - (turnsToIntercept.toDouble / routeLength.toDouble) else 0.0
+                      
+                      s"""{"nazgul": "${n.id}", "route": "$route", "interceptWindow": $interceptWindow, "score": $score}"""
+                  }
+              }
+              
+              complete(s"""{ "intercepts": [ ${intercepts.mkString(",")} ] }""")
+          }
         }
       }
     } ~
-    path("events") {
-      get {
-        // Server-Sent Events stream
-        // Would consume from game.broadcast, game.ring.position, game.ring.detection
-        val events = Source.tick(1.second, 2.seconds, "dummy-event")
-          .map(e => ServerSentEvent(e))
-          .keepAlive(1.second, () => ServerSentEvent.heartbeat)
-        complete(events)
-      }
-    } ~
+      path("events") {
+        get {
+          parameters("side".as[String].?) { sideOpt =>
+            val side = sideOpt.getOrElse("FREE_PEOPLES")
+            
+            import akka.kafka.ConsumerSettings
+            import akka.kafka.Subscriptions
+            import akka.kafka.scaladsl.Consumer
+            import org.apache.kafka.common.serialization.StringDeserializer
+            import io.confluent.kafka.serializers.KafkaAvroDeserializer
+            import org.apache.avro.generic.GenericRecord
+
+            val deserializer = new KafkaAvroDeserializer()
+            deserializer.configure(
+              java.util.Collections.singletonMap("schema.registry.url", schemaRegistryUrl),
+              false
+            )
+
+            val consumerSettings = ConsumerSettings(system, new StringDeserializer, deserializer.asInstanceOf[org.apache.kafka.common.serialization.Deserializer[GenericRecord]])
+              .withBootstrapServers(bootstrapServers)
+              .withGroupId(java.util.UUID.randomUUID().toString)
+              .withProperty(org.apache.kafka.clients.consumer.ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest")
+
+            val events = Consumer.plainSource(consumerSettings, Subscriptions.topics("game.broadcast"))
+              .map { msg =>
+                val record = msg.value()
+                var jsonStr = record.toString
+                
+                if (msg.key() == "WorldStateSnapshot") {
+                   jsonStr = s"""{"type":"WorldStateSnapshot", "data": $jsonStr, "turn": ${record.get("turn")}}"""
+                   if (side == "SHADOW") {
+                       val rbRec = record.get("ringBearer").asInstanceOf[GenericRecord]
+                       val isExposed = rbRec.get("exposed").asInstanceOf[Boolean]
+                       if (!isExposed) {
+                           jsonStr = jsonStr.replaceAll("\"trueRegion\": \"[^\"]+\"", "\"trueRegion\": \"\"")
+                       }
+                   }
+                } else if (msg.key() == "GameOver") {
+                   jsonStr = s"""{"type":"GameOver", "winner": "${record.get("winner")}", "cause": "${record.get("cause")}"}"""
+                } else if (msg.key() == "RegionControlChanged") {
+                    val sideClass = if (record.get("controlledBy").toString == "FREE_PEOPLES") "free-peoples" else "shadow"
+                    jsonStr = s"""{"type":"RegionCaptured", "region": "${record.get("regionId")}", "newClass": "$sideClass"}"""
+                } else if (msg.key() == "BattleResolved") {
+                    jsonStr = s"""{"type":"BattleResolved", "region": "${record.get("regionId")}", "attackerWon": ${record.get("attackerWon")}, "attackerStrength": ${record.get("attackerStrength")}, "defenderStrength": ${record.get("defenderStrength")}}"""
+                }
+
+                ServerSentEvent(jsonStr)
+              }.keepAlive(1.second, () => ServerSentEvent.heartbeat)
+  
+            complete(events)
+          }
+        }
+      } ~
     path("health") {
       get {
         complete("200 OK")

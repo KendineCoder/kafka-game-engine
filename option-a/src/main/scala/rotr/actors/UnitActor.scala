@@ -16,6 +16,7 @@ object UnitActor {
   case class RedirectRoute(route: List[String], replyTo: ActorRef[Confirmation]) extends Command
   case class MoveUnit(toRegion: String, replyTo: ActorRef[Confirmation]) extends Command
   case class ApplyDamage(damage: Int, replyTo: ActorRef[Confirmation]) extends Command
+  case class HealUnit(amount: Int, replyTo: ActorRef[Confirmation]) extends Command
   case class SetCooldown(turns: Int, replyTo: ActorRef[Confirmation]) extends Command
   case class DecrementTimers(replyTo: ActorRef[Confirmation]) extends Command
   case class AdvanceRoute(pathStatus: String, toRegion: String, replyTo: ActorRef[Confirmation]) extends Command
@@ -45,6 +46,7 @@ object UnitActor {
   case class RouteRedirected(route: List[String]) extends Event
   case class UnitMoved(from: String, to: String) extends Event
   case class UnitDamaged(newStrength: Int) extends Event
+  case class UnitHealed(newStrength: Int) extends Event
   case class UnitDestroyed() extends Event
   case class UnitRespawning(turns: Int) extends Event
   case class UnitRespawned(homeRegion: String, maxStrength: Int) extends Event
@@ -124,6 +126,10 @@ object UnitActor {
           Effect.persist(UnitDamaged(newStr)).thenReply(replyTo)(_ => Accepted(s"Damaged to $newStr"))
         }
 
+      case HealUnit(amount, replyTo) =>
+        val newStr = math.min(config.strength, state.strength + amount)
+        Effect.persist(UnitHealed(newStr)).thenReply(replyTo)(_ => Accepted(s"Healed to $newStr"))
+
       case SetCooldown(turns, replyTo) =>
         Effect.persist(CooldownSet(turns)).thenReply(replyTo)(_ => Accepted("Cooldown set"))
 
@@ -152,6 +158,7 @@ object UnitActor {
       case RouteRedirected(r) => state.copy(route = r, routeIdx = 0)
       case UnitMoved(_, to) => state.copy(region = to, routeIdx = state.routeIdx + 1)
       case UnitDamaged(str) => state.copy(strength = str)
+      case UnitHealed(str) => state.copy(strength = str)
       case UnitDestroyed() => state.copy(strength = 0, status = "DESTROYED", region = "", route = List.empty)
       case UnitRespawning(turns) => state.copy(strength = 0, status = "RESPAWNING", respawnTurns = turns, region = "", route = List.empty)
       case UnitRespawned(home, str) => state.copy(status = "ACTIVE", respawnTurns = 0, region = home, strength = str)

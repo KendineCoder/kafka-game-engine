@@ -25,6 +25,8 @@ object EventProducer {
 
     settings = ProducerSettings(system, new StringSerializer, serializer.asInstanceOf[org.apache.kafka.common.serialization.Serializer[GenericRecord]])
       .withBootstrapServers(bootstrapServers)
+      .withProperty(org.apache.kafka.clients.producer.ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+      .withProperty(org.apache.kafka.clients.producer.ProducerConfig.ACKS_CONFIG, "all")
   }
 
   def publish(topic: String, key: String, record: GenericRecord)(implicit system: ActorSystem[_]): Unit = {

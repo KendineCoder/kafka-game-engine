@@ -5,7 +5,10 @@ import akka.actor.typed.scaladsl.Behaviors
 import akka.persistence.typed.PersistenceId
 import akka.persistence.typed.scaladsl.{Effect, EventSourcedBehavior, ReplyEffect}
 
+import akka.cluster.sharding.typed.scaladsl.EntityTypeKey
+
 object RingBearerActor {
+  val TypeKey: EntityTypeKey[Command] = EntityTypeKey[Command]("RingBearerActor")
 
   // Commands
   sealed trait Command
@@ -27,7 +30,8 @@ object RingBearerActor {
     route: List[String],
     routeIdx: Int,
     lastDetectedTurn: Option[Int],
-    lastDetectedRegion: Option[String]
+    lastDetectedRegion: Option[String],
+    movedThisTurn: Boolean = false
   )
 
   // Events
@@ -37,6 +41,7 @@ object RingBearerActor {
   case class Moved(toRegion: String) extends Event
   case class ExposedSet(exposed: Boolean, turn: Int, detectedRegion: Option[String]) extends Event
   case class ExposedReset() extends Event
+  case class TurnReset() extends Event
 
   def apply(initialRegion: String): Behavior[Command] = {
     EventSourcedBehavior[Command, Event, RingBearerState](
@@ -69,7 +74,7 @@ object RingBearerActor {
         Effect.persist(ExposedSet(exposed, turn, detectedRegion)).thenReply(replyTo)(_ => Accepted("Exposed set"))
 
       case ResetExposed(replyTo) =>
-        Effect.persist(ExposedReset()).thenReply(replyTo)(_ => Accepted("Exposed reset"))
+        Effect.persist(List(ExposedReset(), TurnReset())).thenReply(replyTo)(_ => Accepted("Exposed reset"))
 
       case GetState(replyTo) =>
         Effect.reply(replyTo)(state)
@@ -80,7 +85,7 @@ object RingBearerActor {
     event match {
       case RouteAssigned(route) => state.copy(route = route, routeIdx = 0)
       case RouteRedirected(route) => state.copy(route = route, routeIdx = 0)
-      case Moved(toRegion) => state.copy(trueRegion = toRegion, routeIdx = state.routeIdx + 1)
+      case Moved(toRegion) => state.copy(trueRegion = toRegion, routeIdx = state.routeIdx + 1, movedThisTurn = true)
       case ExposedSet(exposed, turn, detectedRegion) => 
         if (exposed) {
           state.copy(exposed = true, lastDetectedTurn = Some(turn), lastDetectedRegion = detectedRegion)
@@ -88,6 +93,7 @@ object RingBearerActor {
           state.copy(exposed = false)
         }
       case ExposedReset() => state.copy(exposed = false)
+      case TurnReset() => state.copy(movedThisTurn = false)
     }
   }
 }

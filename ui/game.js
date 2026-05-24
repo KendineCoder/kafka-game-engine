@@ -17,17 +17,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const side = playerSideSelect.value;
         const url = `http://localhost:8080/events?side=${side}`;
         
-        // Mocking SSE for the skeleton
-        logEvent('System', `Connecting to SSE for ${side}...`);
-        
-        // Uncomment when backend is running
-        /*
+        // Real SSE Connection
         eventSource = new EventSource(url);
         eventSource.onmessage = (e) => {
             const event = JSON.parse(e.data);
             handleEvent(event);
         };
-        */
+        
+        eventSource.onerror = (e) => {
+            console.error("SSE error:", e);
+        };
     }
 
     function handleEvent(event) {
@@ -39,7 +38,24 @@ document.addEventListener('DOMContentLoaded', () => {
         switch(event.type) {
             case 'WorldStateSnapshot':
                 logEvent('System', 'World state updated');
-                // Re-render map and units here
+                if (event.ringBearer && event.ringBearer.trueRegion) {
+                    moveUnitIconOnMap('frodo-1', event.ringBearer.trueRegion);
+                }
+                break;
+            case 'RegionCaptured':
+                logEvent('Combat', `Region ${event.region} was captured!`);
+                const node = document.getElementById(`node-${event.region}`);
+                if (node) {
+                    node.classList.remove('neutral', 'free-peoples', 'shadow');
+                    node.classList.add(event.newClass);
+                }
+                break;
+            case 'BattleResolved':
+                if (event.attackerWon) {
+                    logEvent('Combat', `Attacker won at ${event.region}! (ATK: ${event.attackerStrength} vs DEF: ${event.defenderStrength})`);
+                } else {
+                    logEvent('Combat', `Defender repelled attack at ${event.region}. (ATK: ${event.attackerStrength} vs DEF: ${event.defenderStrength})`);
+                }
                 break;
             case 'GameOver':
                 winnerDisplay.style.display = 'inline';
@@ -51,6 +67,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             case 'RingBearerSpotted':
                 logEvent('Alert', `Ring Bearer Spotted on path ${event.pathId}!`);
+                break;
+            case 'UnitMoved':
+                logEvent('System', `Unit ${event.unitId} moved to ${event.toRegion}`);
+                moveUnitIconOnMap(event.unitId, event.toRegion);
                 break;
             default:
                 logEvent('Event', event.type);
@@ -98,6 +118,23 @@ document.addEventListener('DOMContentLoaded', () => {
     playerSideSelect.addEventListener('change', updateUnitSelection);
     updateUnitSelection(); // Initial call
 
+    // --- COMBAT SIMULATION DATA (Client-Side Mock for Demo) ---
+    const unitDb = {
+        "frodo-1": { name: "Frodo", side: "FREE_PEOPLES", strength: 1, leadership: false, ignoresFortress: false },
+        "aragorn-1": { name: "Aragorn", side: "FREE_PEOPLES", strength: 5, leadership: true, leadershipBonus: 1, ignoresFortress: false },
+        "gandalf-1": { name: "Gandalf", side: "FREE_PEOPLES", strength: 4, leadership: false, ignoresFortress: false },
+        "nazgul-1": { name: "Nazgul", side: "SHADOW", strength: 3, leadership: false, ignoresFortress: false },
+        "saruman-1": { name: "Saruman", side: "SHADOW", strength: 4, leadership: false, ignoresFortress: false },
+        "uruk-1": { name: "Uruk-hai", side: "SHADOW", strength: 5, leadership: false, ignoresFortress: true }
+    };
+
+    const regionDb = {
+        "minas-tirith": { terrain: "FORTRESS", defPower: 5, fortified: true }, // GondorArmy 5 + Fortified 2 = 7 base
+        "isengard": { terrain: "FORTRESS", defPower: 5, fortified: false }, // UrukHai 5
+        "weathertop": { terrain: "MOUNTAINS", defPower: 1, fortified: false },
+        "rivendell": { terrain: "MOUNTAINS", defPower: 3, fortified: false }
+    };
+
     orderForm.addEventListener('submit', (e) => {
         e.preventDefault();
         
@@ -106,7 +143,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const orderType = document.getElementById('order-type').value;
         const payload = document.getElementById('payload-input').value;
 
-        // Determine playerId from side (simplified)
         const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';
 
         const order = {
@@ -126,33 +162,86 @@ document.addEventListener('DOMContentLoaded', () => {
             if (res.ok) {
                 logEvent('Action', `Order ${orderType} submitted for ${unitId || 'unknown'}`);
                 
-                // MOCK DYNAMIC MAP: If attacking a region, simulate capture after 2 seconds
                 if (orderType === 'ATTACK_REGION' && payload) {
-                    const targetNodeId = payload.replace(/"/g, '').trim(); // e.g., "isengard"
-                    const nodeEl = document.getElementById(`node-${targetNodeId}`);
-                    
-                    if (nodeEl) {
-                        logEvent('System', `Simulating battle at ${targetNodeId}...`);
-                        setTimeout(() => {
-                            const newClass = side === 'FREE_PEOPLES' ? 'free-peoples' : 'shadow';
-                            nodeEl.className = `map-node ${newClass}`;
-                            logEvent('Success', `${targetNodeId.toUpperCase()} has been captured by ${side}!`);
-                            
-                            // BROADCAST TO OTHER TABS (Simulating backend SSE broadcast)
-                            localStorage.setItem('game_broadcast_event', JSON.stringify({
-                                type: 'RegionCaptured',
-                                region: targetNodeId,
-                                newClass: newClass,
-                                time: Date.now()
-                            }));
-                        }, 2000);
-                    }
+                    logEvent('System', 'Order buffered. Waiting for END_TURN to resolve battle.');
                 }
             } else {
                 logEvent('Error', `Order failed with status ${res.status}`);
             }
         })
         .catch(err => logEvent('Error', 'Failed to submit order'));
+    });
+
+    const endTurnBtn = document.getElementById('end-turn-btn');
+    if (endTurnBtn) {
+        endTurnBtn.addEventListener('click', () => {
+            const side = playerSideSelect.value;
+            const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';
+            
+            const order = {
+                playerId,
+                unitId: "system",
+                orderType: "END_TURN",
+                payload: "none",
+                turn: currentTurn
+            };
+
+            fetch('http://localhost:8080/order', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(order)
+            })
+            .then(res => {
+                if (res.ok) {
+                    logEvent('System', 'End Turn submitted. Waiting for turn processing...');
+                } else {
+                    logEvent('Error', 'Failed to end turn');
+                }
+            })
+            .catch(err => logEvent('Error', 'Failed to communicate with server'));
+        });
+    }
+
+    // --- MAP VISUALIZATION (Nodes and Edges) ---
+    const refreshAnalysisBtn = document.getElementById('refresh-analysis');
+    const analysisResults = document.getElementById('analysis-results');
+
+    refreshAnalysisBtn.addEventListener('click', () => {
+        const side = playerSideSelect.value;
+        const endpoint = side === 'FREE_PEOPLES' ? 'http://localhost:8080/analysis/routes' : 'http://localhost:8080/analysis/intercept';
+        
+        analysisResults.innerHTML = "<em>Loading analysis...</em>";
+        
+        fetch(endpoint)
+            .then(res => res.json())
+            .then(data => {
+                let html = '<ul>';
+                if (side === 'FREE_PEOPLES' && data.routes) {
+                    data.routes.forEach(r => {
+                        html += `<li style="margin-bottom: 5px;">
+                            <strong>${r.name}</strong><br>
+                            Risk Score: <span style="color:red">${r.riskScore}</span> 
+                            (Blocked: ${r.blockedPaths}, Nazgul: ${r.nazgulProximity})
+                        </li>`;
+                    });
+                } else if (side === 'SHADOW' && data.intercepts) {
+                    data.intercepts.forEach(i => {
+                        html += `<li style="margin-bottom: 5px;">
+                            <strong>${i.nazgul}</strong> on ${i.route}<br>
+                            Intercept Window: ${i.interceptWindow} turns<br>
+                            Success Prob: <span style="color:red">${(i.score * 100).toFixed(0)}%</span>
+                        </li>`;
+                    });
+                } else {
+                    html += `<li>No data available</li>`;
+                }
+                html += '</ul>';
+                analysisResults.innerHTML = html;
+            })
+            .catch(err => {
+                analysisResults.innerHTML = "<span style='color:red'>Error loading analysis from backend</span>";
+                console.error(err);
+            });
     });
     
     // LISTEN TO BROADCASTS FROM OTHER TABS (Simulating SSE)
@@ -162,25 +251,228 @@ document.addEventListener('DOMContentLoaded', () => {
             if (event.type === 'RegionCaptured') {
                 const nodeEl = document.getElementById(`node-${event.region}`);
                 if (nodeEl) {
-                    nodeEl.className = `map-node ${event.newClass}`;
+                    nodeEl.setAttribute('class', `map-node ${event.newClass}`);
                     logEvent('Broadcast', `Backend update: ${event.region.toUpperCase()} captured!`);
                 }
             }
         }
     });
 
-    // Auto-fill payload for easier testing
+    // Dynamically populate payload dropdown based on order type
     const orderTypeSelect = document.getElementById('order-type');
-    const payloadInput = document.getElementById('payload-input');
+    const payloadSelect = document.getElementById('payload-input');
+    const unitSelectDropdown = document.getElementById('unit-select');
+    
+    // Store original options
+    const originalOrderOptions = Array.from(orderTypeSelect.options);
+
+    unitSelectDropdown.addEventListener('change', () => {
+        const unitId = unitSelectDropdown.value;
+        const currentSelectedOrder = orderTypeSelect.value;
+        
+        orderTypeSelect.innerHTML = '';
+        originalOrderOptions.forEach(opt => {
+            // Only Gandalf and Saruman get MAIA_ABILITY
+            if (opt.value === 'MAIA_ABILITY' && unitId !== 'gandalf' && unitId !== 'saruman') {
+                return; // Skip
+            }
+            // Only Nazgul gets BLOCK_PATH, SEARCH_PATH, DEPLOY_NAZGUL
+            if ((opt.value === 'BLOCK_PATH' || opt.value === 'SEARCH_PATH' || opt.value === 'DEPLOY_NAZGUL') && !unitId.includes('nazgul') && unitId !== 'witch-king') {
+                return; // Skip
+            }
+            // Only Frodo gets DESTROY_RING
+            if (opt.value === 'DESTROY_RING' && unitId !== 'ring-bearer') {
+                return; // Skip
+            }
+            // Only Gondor gets FORTIFY_REGION
+            if (opt.value === 'FORTIFY_REGION' && unitId !== 'gondor-army') {
+                return; // Skip
+            }
+            orderTypeSelect.appendChild(opt.cloneNode(true));
+        });
+
+        // Ensure a valid option is selected after filtering
+        if (Array.from(orderTypeSelect.options).some(o => o.value === currentSelectedOrder)) {
+            orderTypeSelect.value = currentSelectedOrder;
+        } else {
+            orderTypeSelect.selectedIndex = 0;
+        }
+        orderTypeSelect.dispatchEvent(new Event('change'));
+    });
+    
+    const regions = [
+        "the-shire", "bree", "tharbad", "weathertop", "rivendell", "fangorn",
+        "fords-of-isen", "rohan-plains", "moria", "helms-deep", "isengard", "edoras", 
+        "lothlorien", "dead-marshes", "emyn-muil", "minas-tirith", "ithilien",
+        "osgiliath", "minas-morgul", "cirith-ungol", "mordor", "mount-doom"
+    ];
+    
+    const paths = [
+        "shire-to-bree", "bree-to-weathertop", "weathertop-to-rivendell", 
+        "rivendell-to-moria", "moria-to-lothlorien", "lothlorien-to-fords-of-isen", 
+        "fords-of-isen-to-edoras", "edoras-to-helms-deep", "helms-deep-to-minas-tirith", 
+        "minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul", "minas-morgul-to-mount-doom", 
+        "fords-of-isen-to-isengard", "osgiliath-to-barad-dur"
+    ];
+
+    const predefinedRoutes = [
+        '["shire-to-bree", "bree-to-weathertop"]',
+        '["rivendell-to-moria", "moria-to-lothlorien"]',
+        '["minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul"]'
+    ];
+
     orderTypeSelect.addEventListener('change', (e) => {
         const type = e.target.value;
-        if(type === 'ASSIGN_ROUTE') payloadInput.value = '["shire-bree", "bree-rivendell"]';
-        else if(type === 'BLOCK_PATH') payloadInput.value = '"shire-bree"';
-        else if(type === 'ATTACK_REGION') payloadInput.value = '"isengard"';
-        else payloadInput.value = '';
+        payloadSelect.innerHTML = ''; // clear current options
+        
+        if (type === 'ASSIGN_ROUTE' || type === 'REDIRECT_UNIT') {
+            predefinedRoutes.forEach(route => {
+                let opt = document.createElement('option');
+                opt.value = route;
+                opt.text = "Route: " + route.replace(/["\[\]]/g, '');
+                payloadSelect.appendChild(opt);
+            });
+        } else if (type === 'MAIA_ABILITY' || type === 'BLOCK_PATH' || type === 'SEARCH_PATH') {
+            paths.forEach(p => {
+                let opt = document.createElement('option');
+                opt.value = p; 
+                opt.text = "Path: " + p;
+                payloadSelect.appendChild(opt);
+            });
+        } else if (type === 'DESTROY_RING') {
+            let opt = document.createElement('option');
+            opt.value = "";
+            opt.text = "None needed for DESTROY_RING";
+            payloadSelect.appendChild(opt);
+        } else {
+            // Region based: MOVE_UNIT, ATTACK_REGION, REINFORCE_REGION, FORTIFY_REGION, DEPLOY_NAZGUL
+            regions.forEach(r => {
+                let opt = document.createElement('option');
+                opt.value = r;
+                opt.text = "Region: " + r;
+                payloadSelect.appendChild(opt);
+            });
+        }
     });
-    // Trigger once to set initial value
+    // Trigger initial updates
+    unitSelectDropdown.dispatchEvent(new Event('change'));
     orderTypeSelect.dispatchEvent(new Event('change'));
+
+    // Map UI - Drawing Units
+    const unitPositions = {}; // Track dynamic unit locations
+
+    window.moveUnitIconOnMap = function(unitId, regionId) {
+        unitPositions[unitId] = regionId; // Update local state
+        const unitsLayer = document.getElementById('units');
+        const regionNode = document.getElementById(`node-${regionId}`);
+        if (!unitsLayer || !regionNode) return;
+
+        // Get coordinates of the region
+        const transformStr = regionNode.getAttribute('transform');
+        if (!transformStr) return;
+        
+        let existingUnit = document.getElementById(`icon-${unitId}`);
+        if (!existingUnit) {
+            existingUnit = document.createElementNS("http://www.w3.org/2000/svg", "g");
+            existingUnit.setAttribute('id', `icon-${unitId}`);
+            
+            const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            circle.setAttribute('r', '12');
+            circle.setAttribute('stroke', '#fff');
+            circle.setAttribute('stroke-width', '2');
+            
+            // Set colors based on unit side (roughly parsing unitDb)
+            const unitInfo = unitDb[unitId];
+            if (unitInfo && unitInfo.side === "FREE_PEOPLES") {
+                circle.setAttribute('fill', '#4b7bec'); // Light Blue
+            } else {
+                circle.setAttribute('fill', '#eb3b5a'); // Red
+            }
+
+            const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            text.setAttribute('y', '4');
+            text.setAttribute('font-size', '12');
+            text.setAttribute('font-weight', 'bold');
+            text.setAttribute('fill', '#fff');
+            text.setAttribute('text-anchor', 'middle');
+            
+            // Short initial for icon
+            let initial = "?";
+            if (unitInfo) {
+                initial = unitInfo.name.charAt(0);
+            } else if (unitId.includes("aragorn")) initial = "A";
+            else if (unitId.includes("frodo")) initial = "F";
+            else if (unitId.includes("gandalf")) initial = "G";
+            else if (unitId.includes("nazgul")) initial = "N";
+            else if (unitId.includes("saruman")) initial = "S";
+            else if (unitId.includes("uruk")) initial = "U";
+            
+            text.textContent = initial;
+
+            existingUnit.appendChild(circle);
+            existingUnit.appendChild(text);
+            unitsLayer.appendChild(existingUnit);
+            
+            // Add hover tooltip (basic title)
+            const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+            title.textContent = unitInfo ? unitInfo.name : unitId;
+            existingUnit.appendChild(title);
+        }
+
+        // Add a slight offset so units don't perfectly overlap if multiple in same region
+        const offset = (unitsLayer.children.length % 4) * 12;
+        
+        // Transform coordinates
+        const coords = transformStr.replace('translate(', '').replace(')', '').split(',');
+        const targetX = parseFloat(coords[0]) + offset - 15;
+        const targetY = parseFloat(coords[1]) + offset - 15;
+        
+        // Animate movement (using CSS transition if possible, or just jump for SVG)
+        existingUnit.setAttribute('transform', `translate(${targetX}, ${targetY})`);
+        
+        // Update selected unit text if this is the currently selected unit
+        updateSelectedUnitLocation();
+    };
+
+    // Update location text
+    function updateSelectedUnitLocation() {
+        const uId = document.getElementById('unit-select').value;
+        const locSpan = document.getElementById('selected-unit-location');
+        if (!locSpan) {
+            // Create location span if it doesn't exist
+            const label = document.querySelector('label[for="unit-select"]');
+            if (label) {
+                const span = document.createElement('span');
+                span.id = 'selected-unit-location';
+                span.style.display = 'block';
+                span.style.fontSize = '12px';
+                span.style.color = '#888';
+                span.style.marginTop = '4px';
+                label.parentNode.insertBefore(span, document.getElementById('unit-select').nextSibling);
+            }
+        }
+        
+        const span = document.getElementById('selected-unit-location');
+        if (span) {
+            if (uId && unitPositions[uId]) {
+                span.textContent = `Current Location: ${unitPositions[uId].toUpperCase()}`;
+            } else if (uId) {
+                span.textContent = `Current Location: Unknown (Assuming ${unitDb[uId]?.startRegion?.toUpperCase() || 'unknown'})`;
+            } else {
+                span.textContent = '';
+            }
+        }
+    }
+
+    document.getElementById('unit-select').addEventListener('change', updateSelectedUnitLocation);
+
+    // Initialize map icons based on initial DB config
+    Object.keys(unitDb).forEach(uId => {
+        const u = unitDb[uId];
+        if (u.startRegion) {
+            moveUnitIconOnMap(uId, u.startRegion);
+        }
+    });
 
     // Initial setup
     logEvent('System', 'UI Initialized. Waiting to start game...');

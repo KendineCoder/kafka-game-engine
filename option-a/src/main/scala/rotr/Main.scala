@@ -45,9 +45,23 @@ object Main {
         PathActor(entityContext.entityId)
       })
 
+      sharding.init(Entity(RegionActor.TypeKey) { entityContext =>
+        RegionActor(entityContext.entityId, "NEUTRAL", 0)
+      })
+
+      // Initialize RingBearerActor
+      sharding.init(Entity(RingBearerActor.TypeKey) { _ =>
+        RingBearerActor("shire")
+      })
+
+      // Initialize WorldStateActor
+      sharding.init(Entity(WorldStateActor.TypeKey) { _ =>
+        WorldStateActor()
+      })
+
       // Initialize Kafka Producers & Consumers
       EventProducer.init(schemaRegistryUrl, bootstrapServers)
-      OrderConsumer.start(schemaRegistryUrl, bootstrapServers)
+      OrderConsumer.start(schemaRegistryUrl, bootstrapServers, units)
 
       // Start Kafka Streams Topologies
       val t1Props = new java.util.Properties()
@@ -65,13 +79,13 @@ object Main {
       streams2.start()
 
       // Start HTTP Server
-      val routes = ApiRouter.routes()
+      val routes = ApiRouter.routes(schemaRegistryUrl, bootstrapServers, units)
       val port = 8080
       Http().newServerAt("0.0.0.0", port).bind(routes).onComplete {
         case Success(binding) =>
-          ctx.log.info(s"Server online at http://0.0.0.0:$port/")
+          system.log.info(s"Server online at http://0.0.0.0:$port/")
         case Failure(ex) =>
-          ctx.log.error(s"Failed to bind HTTP endpoint, terminating system", ex)
+          system.log.error(s"Failed to bind HTTP endpoint, terminating system", ex)
           system.terminate()
       }
 

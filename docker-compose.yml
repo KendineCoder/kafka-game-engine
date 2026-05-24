@@ -86,9 +86,11 @@ services:
       - AKKA_REMOTING_PORT=2551
       - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+      - JOURNAL_DIR=/app/data/journal
+      - SNAPSHOT_DIR=/app/data/snapshots
     volumes:
       - ./config:/app/config
-      - akka-leveldb-1:/app/snapshots
+      - akka-leveldb-1:/app/data
 
   akka-node-2:
     build: 
@@ -106,9 +108,11 @@ services:
       - AKKA_REMOTING_PORT=2552
       - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+      - JOURNAL_DIR=/app/data/journal
+      - SNAPSHOT_DIR=/app/data/snapshots
     volumes:
       - ./config:/app/config
-      - akka-leveldb-2:/app/snapshots
+      - akka-leveldb-2:/app/data
 
   akka-node-3:
     build: 
@@ -126,9 +130,11 @@ services:
       - AKKA_REMOTING_PORT=2553
       - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
       - SCHEMA_REGISTRY_URL=http://schema-registry:8081
+      - JOURNAL_DIR=/app/data/journal
+      - SNAPSHOT_DIR=/app/data/snapshots
     volumes:
       - ./config:/app/config
-      - akka-leveldb-3:/app/snapshots
+      - akka-leveldb-3:/app/data
 
 volumes:
   akka-leveldb-1:
