@@ -19,7 +19,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ status: 'restarting' }));
 
-        const composeDir = path.join(__dirname, '../option-a');
+        const composeDir = path.join(__dirname, '..');
         exec('docker-compose down -v && docker-compose up -d', { cwd: composeDir }, (error, stdout, stderr) => {
             if (error) {
                 console.error(`Error during restart: ${error}`);

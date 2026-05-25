@@ -1,0 +1,2 @@
+[debug] Copy resource mappings: 
+[debug] 	(/app/src/main/resources/application.conf,/app/target/scala-2.13/classes/application.conf)

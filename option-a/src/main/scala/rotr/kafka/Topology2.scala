@@ -9,6 +9,11 @@ import java.util.Collections
 import org.apache.kafka.streams.state.Stores
 import org.apache.kafka.common.serialization.Serdes
 import org.apache.kafka.streams.processor.api.{Processor, ProcessorContext, Record}
+import spray.json._
+import DefaultJsonProtocol._
+import rotr.models.UnitConfig
+import com.typesafe.config.ConfigFactory
+import java.io.File
 
 object Topology2 {
   def build(schemaRegistryUrl: String): StreamsBuilder = {
@@ -64,12 +69,18 @@ class RiskEnrichmentProcessor extends Processor[String, GenericRecord, String, G
   private var unitStore: org.apache.kafka.streams.state.KeyValueStore[String, GenericRecord] = _
   private var pathStore: org.apache.kafka.streams.state.KeyValueStore[String, GenericRecord] = _
   private var regionStore: org.apache.kafka.streams.state.KeyValueStore[String, GenericRecord] = _
+  private var nazgulIds: List[String] = _
 
   override def init(context: ProcessorContext[String, GenericRecord]): Unit = {
     this.context = context
     this.unitStore = context.getStateStore("unit-store-t2")
     this.pathStore = context.getStateStore("path-store-t2")
     this.regionStore = context.getStateStore("region-store-t2")
+
+    val configPath = sys.env.getOrElse("CONFIG_PATH", "config")
+    val unitsConfig = ConfigFactory.parseFile(new File(s"$configPath/units.conf"))
+    val units = UnitConfig.loadAll(unitsConfig)
+    this.nazgulIds = units.values.filter(_.unitClass == "Nazgul").map(_.id).toList
   }
 
   override def process(record: Record[String, GenericRecord]): Unit = {
@@ -78,14 +89,41 @@ class RiskEnrichmentProcessor extends Processor[String, GenericRecord, String, G
 
     if ((orderType == "ASSIGN_ROUTE" || orderType == "REDIRECT_UNIT") && order.get("routeRiskScore") == null) {
       
-      // Calculate risk score based on Topology 2 formula
-      // riskScore = sum(region.threatLevel) + sum(path.surveillanceLevel)*3 + count(THREATENED)*2 + count(BLOCKED)*5 + nazgulProximityCount*2
-      
+      val payloadBytes = order.get("payload").asInstanceOf[java.nio.ByteBuffer]
+      val payloadStr = if (payloadBytes != null) new String(payloadBytes.array(), "UTF-8") else "{}"
+      var routePaths: List[String] = List()
+      try {
+        val jsObj = payloadStr.parseJson.asJsObject
+        routePaths = jsObj.fields.get("route").map(_.convertTo[List[String]]).getOrElse(List())
+      } catch {
+        case _: Throwable => 
+      }
+
       var riskScore = 0
 
-      // Simplified dummy payload parsing for route. In reality, decode Avro bytes or nested list
-      // Dummy logic for testing
-      riskScore += 10 
+      // Get Nazgul current regions
+      val nazgulRegions = nazgulIds.flatMap { nId =>
+        val state = unitStore.get(nId)
+        if (state != null && state.get("region") != null) Some(state.get("region").toString) else None
+      }.toSet
+
+      routePaths.foreach { pId =>
+        val pState = pathStore.get(pId)
+        if (pState != null) {
+          riskScore += pState.get("surveillanceLevel").asInstanceOf[Int] * 3
+          val status = pState.get("status").toString
+          if (status == "BLOCKED") riskScore += 5
+          if (status == "THREATENED") riskScore += 2
+        }
+
+        // Region risk
+        val dest = pId.split("-to-").last
+        val rState = regionStore.get(dest)
+        if (rState != null) {
+          riskScore += rState.get("threatLevel").asInstanceOf[Int]
+        }
+        if (nazgulRegions.contains(dest)) riskScore += 2
+      }
 
       order.put("routeRiskScore", riskScore)
       context.forward(record.withValue(order))

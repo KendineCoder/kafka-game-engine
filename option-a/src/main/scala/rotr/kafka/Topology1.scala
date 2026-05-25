@@ -13,6 +13,8 @@ import rotr.models.{UnitConfig, GameMap}
 import com.typesafe.config.ConfigFactory
 import java.io.File
 import org.apache.avro.Schema
+import spray.json._
+import DefaultJsonProtocol._
 
 object Topology1 {
   def build(schemaRegistryUrl: String): StreamsBuilder = {
@@ -155,15 +157,64 @@ object Topology1 {
           }
         }
 
+        val uConfigData = uConfig.get
+        val isRingBearer = uConfigData.unitClass == "RingBearer"
+        val payloadBytes = order.get("payload").asInstanceOf[java.nio.ByteBuffer]
+        val payloadStr = if (payloadBytes != null) new String(payloadBytes.array(), "UTF-8") else "{}"
+        var parsedPayload: JsValue = JsObject()
+        try {
+          parsedPayload = payloadStr.parseJson
+        } catch {
+          case _: Throwable => // ignore parse errors for validation
+        }
+
         // 3 & 4. Ring Bearer Validation
-        if (unitId == "ring-bearer" && orderType == "ADVANCE_ROUTE") {
-          // Parse payload for pathId (mocking logic here as payload is bytes containing JSON)
-          // For now, if payload contains "-to-", we extract it.
-          val payloadStr = new String(order.get("payload").asInstanceOf[java.nio.ByteBuffer].array())
-          // Basic extract
-          val targetPath = "dummy-path" // Need proper extraction depending on payload
-          // If we could extract the path, we check pathStore.
-          // Let's skip deep json parsing inside streams, just assume valid for now unless we can parse it easily.
+        if (isRingBearer && orderType == "ADVANCE_ROUTE") {
+          val targetPathOpt = parsedPayload.asJsObject.fields.get("targetId").map(_.convertTo[String])
+          if (targetPathOpt.isDefined) {
+             val targetPath = targetPathOpt.get
+             val pStateRec = pathStore.get(targetPath)
+             if (pStateRec != null && pStateRec.get("status") != null && pStateRec.get("status").toString == "BLOCKED") {
+                sendToDlq(record, "PATH_BLOCKED", "Next path is BLOCKED")
+                return
+             }
+             // INVALID_PATH check (mocked assigned route check if not stored in KTable)
+             val exists = GameMap.paths.exists(p => targetPath == s"${p._1}-to-${p._2}" || targetPath == s"${p._2}-to-${p._1}")
+             if (!exists) {
+                sendToDlq(record, "INVALID_PATH", "Path not in assigned route")
+                return
+             }
+          }
+        }
+
+        // 5. BlockPath / SearchPath
+        if (orderType == "BLOCK_PATH" || orderType == "SEARCH_PATH") {
+          val targetPathOpt = parsedPayload.asJsObject.fields.get("targetId").map(_.convertTo[String])
+          if (targetPathOpt.isDefined) {
+            val targetPath = targetPathOpt.get
+            val unitStateRec = unitStore.get(unitId)
+            val unitRegion = if (unitStateRec != null && unitStateRec.get("region") != null) unitStateRec.get("region").toString else ""
+            if (!targetPath.contains(unitRegion)) {
+               sendToDlq(record, "UNIT_NOT_ADJACENT", "Unit is not in an endpoint region of the path")
+               return
+            }
+          }
+        }
+
+        // 6. AttackRegion
+        if (orderType == "ATTACK_REGION") {
+          val targetRegionOpt = parsedPayload.asJsObject.fields.get("targetId").map(_.convertTo[String])
+          if (targetRegionOpt.isDefined) {
+             val targetRegion = targetRegionOpt.get
+             val unitStateRec = unitStore.get(unitId)
+             val unitRegion = if (unitStateRec != null && unitStateRec.get("region") != null) unitStateRec.get("region").toString else ""
+             
+             val isAdjacent = GameMap.paths.exists(p => (p._1 == unitRegion && p._2 == targetRegion) || (p._1 == targetRegion && p._2 == unitRegion))
+             if (!isAdjacent) {
+                sendToDlq(record, "INVALID_TARGET", "Target region is not adjacent")
+                return
+             }
+          }
         }
 
         // Output to validated

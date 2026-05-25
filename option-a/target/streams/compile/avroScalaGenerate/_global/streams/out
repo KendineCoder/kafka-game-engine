@@ -1,0 +1,14 @@
+[info] Considering source directories /app/src/main/avro
+[info] Compiling AVSC /app/src/main/avro/WorldStateSnapshot.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/UnitMoved.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/RingBearerSpotted.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/RingBearerMoved.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/RingBearerDetected.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/RegionControlChanged.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/PathStatusChanged.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/PathCorrupted.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/OrderValidated.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/OrderSubmitted.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/GameOver.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/DLQEntry.avsc to /app/../kafka/schemas
+[info] Compiling AVSC /app/src/main/avro/BattleResolved.avsc to /app/../kafka/schemas

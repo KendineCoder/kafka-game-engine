@@ -1,0 +1,51 @@
+[debug] Running TaskDef(rotr.actors.CombatSpec, org.scalatest.tools.Framework$$anon$1@293e930, false, [SuiteSelector])
+[debug] Running TaskDef(rotr.actors.PathActorSpec, org.scalatest.tools.Framework$$anon$1@293e930, false, [SuiteSelector])
+[debug] Running TaskDef(rotr.actors.RingBearerActorSpec, org.scalatest.tools.Framework$$anon$1@293e930, false, [SuiteSelector])
+[debug] Running TaskDef(rotr.actors.UnitActorSpec, org.scalatest.tools.Framework$$anon$1@293e930, false, [SuiteSelector])
+[info] CombatSpec:
+[info] CombatResolver
+[info] - must 1. Attacker(5) vs Defender(5, PLAINS) -> tie, attacker repelled
+[info] - must 2. Attacker(5) vs Defender(5, FORTRESS) -> defender wins (5 vs 7)
+[info] - must 3. UrukHai(5, ignoresFortress) vs Defender(5, FORTRESS) -> tie (5 vs 5)
+[info] - must 4. UrukHai(5) vs Defender(5, FORTRESS, fortified) -> defender wins (5 vs 7)
+[info] - must 5. Aragorn(5, leader+1) + Gimli(3) attack -> Gimli effective=4; 5+4=9 vs 5
+[info] - must 6. Indestructible takes fatal damage -> strength=1, ACTIVE
+[info] - must 7. Nazgul (respawns) takes fatal damage -> RESPAWNING
+[info] - must 8. Non-respawning unit takes fatal damage -> DESTROYED
+[info] PathActorSpec:
+[info] A PathActor
+[info] - must 1. OPEN + ThreatPath -> THREATENED
+[info] - must 2. THREATENED + BlockPath -> BLOCKED
+[info] - must 3. BLOCKED + MaiaAbility (Gandalf) -> TEMPORARILY_OPEN, timer=2
+[info] - must 4. TEMPORARILY_OPEN + timer=0, blocker present -> BLOCKED
+[info] - must 5. BLOCKED + ClearPath -> OPEN
+[info] - must 6. Any + SearchPath -> surveillanceLevel increases (max 3)
+[info] - must 7. Any + MaiaAbility (Saruman) -> surveillanceLevel=3, PathCorrupted emitted
+[info] RingBearerActorSpec:
+[info] A RingBearerActor
+[info] - must 1. Nazgul (range=1) at 1 hop -> exposed=true
+[info] - must 2. Nazgul (range=1) at 2 hops -> exposed=false
+[info] - must 3. Nazgul (range=2) at 2 hops -> exposed=true
+[info] - must 4. Sauron active in Mordor + Nazgul (range=1) at 2 hops -> effective range=2 -> exposed=true
+[info] UnitActorSpec:
+[info] A UnitActor
+[info] - must 1. AssignRoute -> route updated
+[info] - must 2. Empty route + auto-advance -> RouteRejected
+[info] - must 3. OPEN path + auto-advance -> unit moves
+[info] - must 4. BLOCKED path + auto-advance -> RouteBlocked, region unchanged
+[info] - must 5. Last path + auto-advance -> RouteComplete
+[info] - must 6. ApplyDamage (str > 0) -> strength reduced
+[info] - must 7. ApplyDamage to 0, respawns=true -> RESPAWNING
+[info] - must 8. ApplyDamage past 0, indestructible=true -> strength=1, ACTIVE
+[info] - must 9. RESPAWNING + any command -> rejected
+[info] - must 10. DESTROYED + any command -> rejected
+[info] Run completed in 7 seconds, 115 milliseconds.
+[info] Total number of tests run: 29
+[info] Suites: completed 4, aborted 0
+[info] Tests: succeeded 29, failed 0, canceled 0, ignored 0, pending 0
+[info] All tests passed.
+[debug] Passed tests:
+[debug] 	rotr.actors.UnitActorSpec
+[debug] 	rotr.actors.PathActorSpec
+[debug] 	rotr.actors.RingBearerActorSpec
+[debug] 	rotr.actors.CombatSpec

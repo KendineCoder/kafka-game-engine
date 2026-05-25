@@ -245,7 +245,44 @@ document.addEventListener('DOMContentLoaded', () => {
         if (orderType === 'ASSIGN_ROUTE' || orderType === 'REDIRECT_UNIT') {
             const src = document.getElementById('route-source').value;
             const tgt = document.getElementById('route-target').value;
-            payload = `["${src}-to-${tgt}"]`;
+            
+            const adjacency = {};
+            paths.forEach(p => {
+                const parts = p.split('-to-');
+                if(!adjacency[parts[0]]) adjacency[parts[0]] = [];
+                if(!adjacency[parts[1]]) adjacency[parts[1]] = [];
+                adjacency[parts[0]].push(parts[1]);
+                adjacency[parts[1]].push(parts[0]);
+            });
+            
+            let queue = [[src]];
+            let visited = new Set([src]);
+            let foundPath = null;
+            while(queue.length > 0) {
+                let currentPath = queue.shift();
+                let currentRegion = currentPath[currentPath.length - 1];
+                if(currentRegion === tgt) {
+                    foundPath = currentPath;
+                    break;
+                }
+                if(adjacency[currentRegion]) {
+                    for(let neighbor of adjacency[currentRegion]) {
+                        if(!visited.has(neighbor)) {
+                            visited.add(neighbor);
+                            queue.push([...currentPath, neighbor]);
+                        }
+                    }
+                }
+            }
+            if(foundPath && foundPath.length > 1) {
+                let pathIds = [];
+                for(let i=0; i<foundPath.length-1; i++) {
+                    pathIds.push(foundPath[i] + "-to-" + foundPath[i+1]);
+                }
+                payload = JSON.stringify(pathIds);
+            } else {
+                payload = `["${src}-to-${tgt}"]`;
+            }
         }
 
         const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';

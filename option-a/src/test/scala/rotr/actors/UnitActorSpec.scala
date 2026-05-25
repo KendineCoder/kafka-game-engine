@@ -5,11 +5,29 @@ import org.scalatest.wordspec.AnyWordSpecLike
 import rotr.actors.UnitActor._
 import rotr.models.{UnitConfig, FreePeoples, Shadow}
 
-class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
+class UnitActorSpec extends ScalaTestWithActorTestKit(com.typesafe.config.ConfigFactory.parseString("""
+  akka.remote.artery.canonical.port = 0
+  akka.persistence.journal.plugin = "akka.persistence.journal.inmem"
+""").withFallback(com.typesafe.config.ConfigFactory.load())) with AnyWordSpecLike {
 
-  val dummyConfig = UnitConfig("test-unit", "GondorArmy", FreePeoples, 5, "shire", false, false, 0)
-  val indestructibleConfig = UnitConfig("indestructible", "Maia", FreePeoples, 5, "shire", false, true, 0)
-  val respawnConfig = UnitConfig("nazgul", "Nazgul", Shadow, 3, "mordor", true, false, 0)
+  val dummyConfig = UnitConfig(
+    id="test-unit", name="Test Unit", unitClass="GondorArmy", side=FreePeoples,
+    startRegion="shire", strength=5, leadership=false, leadershipBonus=0,
+    indestructible=false, detectionRange=0, respawns=false, respawnTurns=0,
+    maia=false, maiaAbilityPaths=List.empty, ignoresFortress=false, canFortify=false, cooldown=0
+  )
+  val indestructibleConfig = UnitConfig(
+    id="indestructible", name="Indestructible", unitClass="Maia", side=FreePeoples,
+    startRegion="shire", strength=5, leadership=false, leadershipBonus=0,
+    indestructible=true, detectionRange=0, respawns=false, respawnTurns=0,
+    maia=true, maiaAbilityPaths=List.empty, ignoresFortress=false, canFortify=false, cooldown=0
+  )
+  val respawnConfig = UnitConfig(
+    id="nazgul", name="Nazgul", unitClass="Nazgul", side=Shadow,
+    startRegion="mordor", strength=3, leadership=false, leadershipBonus=0,
+    indestructible=false, detectionRange=1, respawns=true, respawnTurns=3,
+    maia=false, maiaAbilityPaths=List.empty, ignoresFortress=false, canFortify=false, cooldown=0
+  )
 
   "A UnitActor" must {
     "1. AssignRoute -> route updated" in {
@@ -18,7 +36,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       unit ! AssignRoute(List("path-1"), probe.ref)
       probe.expectMessage(Accepted("Route Assigned"))
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       assert(stateProbe.receiveMessage().route == List("path-1"))
     }
@@ -27,7 +45,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       val probe = createTestProbe[Confirmation]()
       val unit = spawn(UnitActor("test-2", dummyConfig))
       unit ! AdvanceRoute("OPEN", "bree", probe.ref)
-      probe.expectMessage(Accepted("No route"))
+      probe.expectMessage(RouteRejected())
     }
 
     "3. OPEN path + auto-advance -> unit moves" in {
@@ -36,7 +54,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       unit ! AssignRoute(List("path-1"), probe.ref)
       unit ! AdvanceRoute("OPEN", "bree", probe.ref)
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       assert(stateProbe.receiveMessage().region == "bree")
     }
@@ -47,9 +65,9 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       unit ! AssignRoute(List("path-1"), probe.ref)
       unit ! AdvanceRoute("BLOCKED", "bree", probe.ref)
       probe.expectMessage(Accepted("Route Assigned"))
-      probe.expectMessage(Accepted("Route Blocked"))
+      probe.expectMessage(RouteBlocked())
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       assert(stateProbe.receiveMessage().region == "shire")
     }
@@ -57,13 +75,13 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
     "5. Last path + auto-advance -> RouteComplete" in {
       val probe = createTestProbe[Confirmation]()
       val unit = spawn(UnitActor("test-5", dummyConfig))
-      unit ! AssignRoute(List("path-1"), probe.ref)
+      unit ! AssignRoute(List("path-1", "path-2"), probe.ref)
       unit ! AdvanceRoute("OPEN", "bree", probe.ref)
       
       unit ! AdvanceRoute("OPEN", "rivendell", probe.ref)
       probe.expectMessage(Accepted("Route Assigned"))
       probe.expectMessage(Accepted("Moved"))
-      probe.expectMessage(Accepted("No route"))
+      probe.expectMessage(RouteComplete())
     }
 
     "6. ApplyDamage (str > 0) -> strength reduced" in {
@@ -71,7 +89,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       val unit = spawn(UnitActor("test-6", dummyConfig))
       unit ! ApplyDamage(2, probe.ref)
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       assert(stateProbe.receiveMessage().strength == 3)
     }
@@ -81,7 +99,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       val unit = spawn(UnitActor("test-7", respawnConfig))
       unit ! ApplyDamage(5, probe.ref)
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       assert(stateProbe.receiveMessage().status == "RESPAWNING")
     }
@@ -91,7 +109,7 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       val unit = spawn(UnitActor("test-8", indestructibleConfig))
       unit ! ApplyDamage(10, probe.ref)
       
-      val stateProbe = createTestProbe[State]()
+      val stateProbe = createTestProbe[UnitStateResponse]()
       unit ! GetState(stateProbe.ref)
       val state = stateProbe.receiveMessage()
       assert(state.strength == 1)
@@ -104,8 +122,8 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       unit ! ApplyDamage(5, probe.ref)
       
       unit ! MoveUnit("bree", probe.ref)
-      probe.expectMessage(Accepted("Damage Applied"))
-      probe.expectMessage(Rejected("Unit is RESPAWNING"))
+      probe.expectMessage(Accepted("Respawning"))
+      probe.expectMessage(Rejected("Unit is respawning"))
     }
 
     "10. DESTROYED + any command -> rejected" in {
@@ -114,8 +132,8 @@ class UnitActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
       unit ! ApplyDamage(10, probe.ref)
       
       unit ! MoveUnit("bree", probe.ref)
-      probe.expectMessage(Accepted("Damage Applied"))
-      probe.expectMessage(Rejected("Unit is DESTROYED"))
+      probe.expectMessage(Accepted("Destroyed"))
+      probe.expectMessage(Rejected("Unit is destroyed"))
     }
   }
 }

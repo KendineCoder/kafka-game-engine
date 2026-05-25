@@ -4,7 +4,10 @@ import akka.actor.testkit.typed.scaladsl.ScalaTestWithActorTestKit
 import org.scalatest.wordspec.AnyWordSpecLike
 import rotr.actors.RingBearerActor._
 
-class RingBearerActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
+class RingBearerActorSpec extends ScalaTestWithActorTestKit(com.typesafe.config.ConfigFactory.parseString("""
+  akka.remote.artery.canonical.port = 0
+  akka.persistence.journal.plugin = "akka.persistence.journal.inmem"
+""").withFallback(com.typesafe.config.ConfigFactory.load())) with AnyWordSpecLike {
 
   "A RingBearerActor" must {
     "1. Nazgul (range=1) at 1 hop -> exposed=true" in {

@@ -81,7 +81,7 @@ object WorldStateActor {
            if (rbState.movedThisTurn && rbState.route.nonEmpty && rbState.routeIdx > 0 && rbState.routeIdx <= rbState.route.size) {
              val pathCrossed = rbState.route(rbState.routeIdx - 1)
              val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathCrossed).ask(ref => PathActor.GetState(ref)), 3.seconds)
-             val sauronAlive = shadowStates.exists(_._1.id == "sauron")
+             val sauronAlive = shadowStates.exists { case (uConf, uState) => uConf.unitClass == "Maia" && uConf.indestructible && uState.status == "ACTIVE" }
              val effectiveSurv = pathState.surveillanceLevel + (if (sauronAlive) 1 else 0)
              if (effectiveSurv >= 1) isExposed = true
            }
@@ -101,7 +101,7 @@ object WorldStateActor {
 
         if (isRbInMountDoom && state.destroyRingSubmittedThisTurn && noShadowInMountDoom) {
            gameOverMsg = Some(GameOver("FREE_PEOPLES", "Ring Destroyed"))
-        } else if (nazgulInSameRegion || isExposed) {
+        } else if (nazgulInSameRegion && isExposed) {
            gameOverMsg = Some(GameOver("SHADOW", "Ring Bearer Captured or Exposed"))
         } else if (turn >= 40) {
            gameOverMsg = Some(GameOver("DRAW", "40 Turns Reached"))

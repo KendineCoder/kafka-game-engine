@@ -48,8 +48,15 @@ object Main {
         PathActor(entityContext.entityId)
       })
 
+      val configPath = sys.env.getOrElse("CONFIG_PATH", "config")
+      val mapConfig = rotr.models.MapConfig.loadAll(com.typesafe.config.ConfigFactory.parseFile(new java.io.File(s"$configPath/map.conf")))
+
       sharding.init(Entity(RegionActor.TypeKey) { entityContext =>
-        RegionActor(entityContext.entityId, "NEUTRAL", 0)
+        val regionOpt = mapConfig.regions.get(entityContext.entityId)
+        val initialControl = regionOpt.map(_.startControl).getOrElse("NEUTRAL")
+        val initialThreat = regionOpt.map(_.startThreat).getOrElse(0)
+        val terrainBonus = regionOpt.map(_.terrain.bonus).getOrElse(0)
+        RegionActor(entityContext.entityId, initialControl, initialThreat, terrainBonus)
       })
 
       // Initialize RingBearerActor

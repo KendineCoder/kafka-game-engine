@@ -5,6 +5,8 @@ import akka.actor.typed.scaladsl.Behaviors
 import akka.cluster.sharding.typed.scaladsl.ClusterSharding
 import akka.util.Timeout
 import rotr.models.{UnitConfig, GameMap}
+import com.typesafe.config.ConfigFactory
+import java.io.File
 
 import scala.concurrent.Future
 import scala.concurrent.duration._
@@ -55,8 +57,10 @@ object AnalysisActor {
     val pathStatesF = Future.sequence(pathIds.map(p => sharding.entityRefFor(PathActor.TypeKey, p).ask(ref => PathActor.GetState(ref))))
     
     // 3. Fetch Nazgul locations (from UnitActor)
-    // Assume units config is available, or we just query known nazgul ids
-    val nazgulIds = List("witch-king", "nazgul-2", "nazgul-3")
+    val configPath = sys.env.getOrElse("CONFIG_PATH", "config")
+    val unitsConfig = ConfigFactory.parseFile(new File(s"$configPath/units.conf"))
+    val units = UnitConfig.loadAll(unitsConfig)
+    val nazgulIds = units.values.filter(_.unitClass == "Nazgul").map(_.id).toList
     val unitStatesF = Future.sequence(nazgulIds.map(u => sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref))))
 
     for {
@@ -115,7 +119,10 @@ object AnalysisActor {
     val rbStateF = sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))
     
     // 2. Fetch Nazgul locations
-    val nazgulIds = List("witch-king", "nazgul-2", "nazgul-3")
+    val configPath = sys.env.getOrElse("CONFIG_PATH", "config")
+    val unitsConfig = ConfigFactory.parseFile(new File(s"$configPath/units.conf"))
+    val units = UnitConfig.loadAll(unitsConfig)
+    val nazgulIds = units.values.filter(_.unitClass == "Nazgul").map(_.id).toList
     val unitStatesF = Future.sequence(nazgulIds.map(u => sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref)).map(s => (u, s))))
 
     for {

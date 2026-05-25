@@ -18,10 +18,9 @@ object PathActor {
   case class BlockPath(replyTo: ActorRef[Confirmation]) extends Command
   case class ThreatPath(replyTo: ActorRef[Confirmation]) extends Command
   case class ClearPath(replyTo: ActorRef[Confirmation]) extends Command
-  case class MaiaAbilityGandalf(replyTo: ActorRef[Confirmation]) extends Command
+  case class MaiaAbility(side: rotr.models.Side, replyTo: ActorRef[Confirmation]) extends Command
   case class DecrementTempTimer(blockerPresent: Boolean, replyTo: ActorRef[Confirmation]) extends Command
   case class SearchPath(replyTo: ActorRef[Confirmation]) extends Command
-  case class MaiaAbilitySaruman(replyTo: ActorRef[Confirmation]) extends Command
   case class GetState(replyTo: ActorRef[PathStateResponse]) extends Command
 
   // Replies
@@ -86,12 +85,21 @@ object PathActor {
             Effect.reply(replyTo)(Rejected(s"Cannot ClearPath from ${state.status}"))
         }
 
-      case MaiaAbilityGandalf(replyTo) =>
-        state.status match {
-          case "BLOCKED" =>
-            Effect.persist(PathStatusChanged("TEMPORARILY_OPEN", 2)).thenReply(replyTo)(_ => Accepted("Gandalf Opened"))
-          case _ =>
-            Effect.reply(replyTo)(Rejected("Gandalf ability only applies to BLOCKED paths"))
+      case MaiaAbility(side, replyTo) =>
+        side match {
+          case rotr.models.FreePeoples =>
+            state.status match {
+              case "BLOCKED" =>
+                Effect.persist(PathStatusChanged("TEMPORARILY_OPEN", 2)).thenReply(replyTo)(_ => Accepted("Gandalf Opened"))
+              case _ =>
+                Effect.reply(replyTo)(Rejected("Gandalf ability only applies to BLOCKED paths"))
+            }
+          case rotr.models.Shadow =>
+            if (state.surveillanceLevel < 3) {
+              Effect.persist(PathCorrupted()).thenReply(replyTo)(_ => Accepted("Corrupted by Saruman"))
+            } else {
+              Effect.reply(replyTo)(Rejected("Already corrupted"))
+            }
         }
 
       case DecrementTempTimer(blockerPresent, replyTo) =>
@@ -113,12 +121,6 @@ object PathActor {
           Effect.reply(replyTo)(Rejected("Max surveillance reached"))
         }
 
-      case MaiaAbilitySaruman(replyTo) =>
-        if (state.surveillanceLevel < 3) {
-          Effect.persist(PathCorrupted()).thenReply(replyTo)(_ => Accepted("Corrupted by Saruman"))
-        } else {
-          Effect.reply(replyTo)(Rejected("Already corrupted"))
-        }
 
       case GetState(replyTo) =>
         Effect.reply(replyTo)(PathStateResponse(state.id, state.status, state.surveillanceLevel, state.tempOpenTurns))

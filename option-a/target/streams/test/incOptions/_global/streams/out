@@ -1,0 +1,20 @@
+[debug] Created transactional ClassFileManager with tempDir = /app/target/scala-2.13/test-classes.bak
+[debug] About to delete class files:
+[debug] 	CombatSpec.class
+[debug] 	CombatSpec$CombatResolver$.class
+[debug] 	PathActorSpec.class
+[debug] 	RingBearerActorSpec.class
+[debug] 	UnitActorSpec.class
+[debug] We backup class files:
+[debug] 	CombatSpec.class
+[debug] 	CombatSpec$CombatResolver$.class
+[debug] 	PathActorSpec.class
+[debug] 	RingBearerActorSpec.class
+[debug] 	UnitActorSpec.class
+[debug] Registering generated classes:
+[debug] 	CombatSpec.class
+[debug] 	CombatSpec$CombatResolver$.class
+[debug] 	PathActorSpec.class
+[debug] 	RingBearerActorSpec.class
+[debug] 	UnitActorSpec.class
+[debug] Removing the temporary directory used for backing up class files: /app/target/scala-2.13/test-classes.bak

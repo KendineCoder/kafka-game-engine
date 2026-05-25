@@ -1,0 +1,13 @@
+[error] /app/src/test/scala/rotr/actors/UnitActorSpec.scala:10:31: not enough arguments for method apply: (id: String, name: String, unitClass: String, side: rotr.models.Side, startRegion: String, strength: Int, leadership: Boolean, leadershipBonus: Int, indestructible: Boolean, detectionRange: Int, respawns: Boolean, respawnTurns: Int, maia: Boolean, maiaAbilityPaths: List[String], ignoresFortress: Boolean, canFortify: Boolean, cooldown: Int): rotr.models.UnitConfig in object UnitConfig.
+[error] Unspecified value parameters indestructible, detectionRange, respawns...
+[error]   val dummyConfig = UnitConfig("test-unit", "GondorArmy", FreePeoples, 5, "shire", false, false, 0)
+[error]                               ^
+[error] /app/src/test/scala/rotr/actors/UnitActorSpec.scala:11:40: not enough arguments for method apply: (id: String, name: String, unitClass: String, side: rotr.models.Side, startRegion: String, strength: Int, leadership: Boolean, leadershipBonus: Int, indestructible: Boolean, detectionRange: Int, respawns: Boolean, respawnTurns: Int, maia: Boolean, maiaAbilityPaths: List[String], ignoresFortress: Boolean, canFortify: Boolean, cooldown: Int): rotr.models.UnitConfig in object UnitConfig.
+[error] Unspecified value parameters indestructible, detectionRange, respawns...
+[error]   val indestructibleConfig = UnitConfig("indestructible", "Maia", FreePeoples, 5, "shire", false, true, 0)
+[error]                                        ^
+[error] /app/src/test/scala/rotr/actors/UnitActorSpec.scala:12:33: not enough arguments for method apply: (id: String, name: String, unitClass: String, side: rotr.models.Side, startRegion: String, strength: Int, leadership: Boolean, leadershipBonus: Int, indestructible: Boolean, detectionRange: Int, respawns: Boolean, respawnTurns: Int, maia: Boolean, maiaAbilityPaths: List[String], ignoresFortress: Boolean, canFortify: Boolean, cooldown: Int): rotr.models.UnitConfig in object UnitConfig.
+[error] Unspecified value parameters indestructible, detectionRange, respawns...
+[error]   val respawnConfig = UnitConfig("nazgul", "Nazgul", Shadow, 3, "mordor", true, false, 0)
+[error]                                 ^
+[error] three errors found

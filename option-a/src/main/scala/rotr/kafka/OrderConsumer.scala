@@ -75,7 +75,7 @@ object OrderConsumer {
                         implicit val timeout: Timeout = 5.seconds
                         implicit val ec: scala.concurrent.ExecutionContext = system.executionContext
                         
-                        val unitStatesF = Future.sequence(allUnits.keys.filter(_ != "ring-bearer").map { u =>
+                        val unitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").map { u =>
                             sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref))
                         })
                         val unitStates = Await.result(unitStatesF, 5.seconds)
@@ -151,7 +151,7 @@ object OrderConsumer {
                                     if (allUnits(state.id).unitClass == "FellowshipGuard") {
                                         OrderConsumerState.guardLocations += (state.id -> nextRegion)
                                     }
-                                    if (allUnits(state.id).unitClass == "Nazgul") {
+                                    if (allUnits(state.id).unitClass == "Nazgul" || allUnits(state.id).unitClass == "WitchKing") {
                                         OrderConsumerState.nazgulBlockedPaths.find(_._1 == state.id).foreach { case (nid, pId) =>
                                             val pEndpoints = pId.split("-to-").toSet
                                             if (!pEndpoints.contains(nextRegion)) {
@@ -217,7 +217,7 @@ object OrderConsumer {
                                   record.put("regionId", nextRegion)
                                   record.put("turn", OrderConsumerState.currentTurn)
                                   record.put("timestamp", System.currentTimeMillis())
-                                  EventProducer.publish("game.ring.spotted", "ring-bearer", record)
+                                  EventProducer.publish("game.broadcast", "ring-bearer", record)
                               }
                               if (pathState.surveillanceLevel == 3 && OrderConsumerState.currentTurn <= 3) {
                                   // Saruman overrides the turn <= 3 rule
@@ -231,7 +231,7 @@ object OrderConsumer {
                                   record.put("regionId", nextRegion)
                                   record.put("turn", OrderConsumerState.currentTurn)
                                   record.put("timestamp", System.currentTimeMillis())
-                                  EventProducer.publish("game.ring.spotted", "ring-bearer", record)
+                                  EventProducer.publish("game.broadcast", "ring-bearer", record)
                               }
                             }
                         }
@@ -251,17 +251,18 @@ object OrderConsumer {
                                 val attackerLeadership = unitStates.exists(u => u.region == attackerState.region && allUnits(u.id).side == attackerConf.side && allUnits(u.id).leadership)
                                 val defenderLeadership = defenders.exists(u => allUnits(u.id).leadership)
                                 
-                                val attackerLBonus = if (attackerLeadership) 1 else 0
-                                val fortBonus = if (regionState.fortified) 2 else 0
-                                
-                                val (attackerWon, damage) = rotr.models.CombatSystem.resolveCombat(
-                                  attackerPowerRaw = attackerState.strength,
-                                  defenderPowerRaw = defenderPowerRaw + (if (defenderLeadership) 1 else 0),
-                                  terrainBonus = 0, // Simplification
-                                  fortificationBonus = fortBonus,
-                                  ignoresFortress = attackerConf.ignoresFortress,
-                                  leadershipBonus = attackerLBonus
-                                )
+                                  val attackerLBonus = if (attackerLeadership) 1 else 0
+                                  val fortBonus = if (regionState.fortified) 2 else 0
+                                  val terrainBonus = if (attackerConf.unitClass == "Nazgul" || attackerConf.unitClass == "WitchKing") 0 else regionState.terrainBonus
+                                  
+                                  val (attackerWon, damage) = rotr.models.CombatSystem.resolveCombat(
+                                    attackerPowerRaw = attackerState.strength,
+                                    defenderPowerRaw = defenderPowerRaw + (if (defenderLeadership) 1 else 0),
+                                    terrainBonus = terrainBonus,
+                                    fortificationBonus = fortBonus,
+                                    ignoresFortress = attackerConf.ignoresFortress,
+                                    leadershipBonus = attackerLBonus
+                                  )
                                 
                                 if (attackerWon) {
                                     defenders.foreach { d => sharding.entityRefFor(UnitActor.TypeKey, d.id) ! UnitActor.ApplyDamage(damage, system.ignoreRef) }
@@ -336,8 +337,8 @@ object OrderConsumer {
                         if (OrderConsumerState.currentTurn > 3) {
                             val rbStateCurrent = Await.result(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))(3.seconds), 3.seconds)
                             
-                            val activeNazguls = unitStates.filter(u => allUnits(u.id).unitClass == "Nazgul" && u.status == "ACTIVE")
-                            val sauron = unitStates.find(u => u.id == "sauron" && u.status == "ACTIVE" && u.region == "mordor")
+                            val activeNazguls = unitStates.filter(u => (allUnits(u.id).unitClass == "Nazgul" || allUnits(u.id).unitClass == "WitchKing") && u.status == "ACTIVE")
+                            val sauron = unitStates.find(u => allUnits(u.id).unitClass == "Maia" && allUnits(u.id).side == rotr.models.Shadow && allUnits(u.id).indestructible && u.status == "ACTIVE" && u.region == "mordor")
                             val sauronBonus = if (sauron.isDefined) 1 else 0
                             
                             var exposed = false
@@ -420,7 +421,7 @@ object OrderConsumer {
       val unitId = order.unitId
 
       val isGuard = unitConf.unitClass == "FellowshipGuard"
-      val isNazgul = unitConf.unitClass == "Nazgul"
+      val isNazgul = unitConf.unitClass == "Nazgul" || unitConf.unitClass == "WitchKing"
       val isUruk = unitConf.unitClass == "UrukHaiLegion"
       val isSaruman = unitConf.maia && unitConf.side == rotr.models.Shadow
       val isFrodo = unitConf.unitClass == "RingBearer"
@@ -482,21 +483,21 @@ object OrderConsumer {
                 } else if (!pathId.contains(unitState.region)) {
                     system.log.info(s"Maia Ability failed: $unitId must be at an endpoint.")
                 } else {
-                    unitConf.id match {
-                        case "gandalf" =>
-                            val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbilityGandalf(ref)), 3.seconds)
+                    unitConf.side match {
+                        case rotr.models.FreePeoples =>
+                            val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbility(rotr.models.FreePeoples, ref)), 3.seconds)
                             reply match {
                                 case PathActor.Accepted(_) =>
                                     sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(3, system.ignoreRef)
                                 case _ =>
                             }
-                        case "saruman" =>
+                        case rotr.models.Shadow =>
                             if (OrderConsumerState.isengardDestroyed) {
                                 system.log.info("Saruman Maia Ability failed: Isengard has been destroyed!")
                             } else if (!unitConf.maiaAbilityPaths.contains(pathId)) {
                                 system.log.info(s"Saruman Maia Ability failed: $pathId not in maiaAbilityPaths.")
                             } else {
-                                val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbilitySaruman(ref)), 3.seconds)
+                                val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbility(rotr.models.Shadow, ref)), 3.seconds)
                                 reply match {
                                     case PathActor.Accepted(_) =>
                                         sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(2, system.ignoreRef)

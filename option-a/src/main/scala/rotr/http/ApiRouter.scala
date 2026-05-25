@@ -279,8 +279,8 @@ object ApiRouter {
           )
           val f = analysisProxy.ask(ref => rotr.actors.AnalysisActor.GetInterception(ref))
           onSuccess(f) { res =>
-              val intercepts = res.plans.map { p =>
-                  s"""{"nazgul": "${p.nazgulId}", "route": "${p.routeName}", "score": ${p.interceptScore}}"""
+              val intercepts = res.intercepts.map { p =>
+                  s"""{"nazgul": "${p.nazgul}", "route": "${p.route}", "interceptWindow": ${p.interceptWindow}, "score": ${p.score}}"""
               }
               complete(s"""{ "intercepts": [ ${intercepts.mkString(",")} ] }""")
           }
@@ -334,7 +334,7 @@ object ApiRouter {
                 } else if (msg.key() == "UnitMoved") {
                     val uId = record.get("unitId").toString
                     val toReg = record.get("toRegion").toString
-                    if (side == "SHADOW" && uId == "ring-bearer") {
+                    if (side == "SHADOW" && allUnits.get(uId).exists(_.unitClass == "RingBearer")) {
                         jsonStr = s"""{"type":"noop"}"""
                     } else {
                         jsonStr = s"""{"type":"UnitMoved", "unitId": "$uId", "toRegion": "$toReg"}"""
@@ -343,7 +343,7 @@ object ApiRouter {
                     if (side == "FREE_PEOPLES") {
                         jsonStr = s"""{"type":"noop"}"""
                     } else {
-                        jsonStr = s"""{"type":"RingBearerSpotted", "pathId": "${record.get("pathId")}"}"""
+                        jsonStr = s"""{"type":"RingBearerSpotted", "regionId": "${record.get("regionId")}"}"""
                     }
                 } else if (msg.key() == "RingBearerDetected") {
                     if (side == "FREE_PEOPLES") {

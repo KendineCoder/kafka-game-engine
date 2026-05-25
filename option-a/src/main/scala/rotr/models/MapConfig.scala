@@ -3,13 +3,13 @@ package rotr.models
 import com.typesafe.config.Config
 import scala.jdk.CollectionConverters._
 
-sealed trait Terrain
-case object Plains extends Terrain
-case object Mountains extends Terrain
-case object Forest extends Terrain
-case object Fortress extends Terrain
-case object Volcanic extends Terrain
-case object Swamp extends Terrain
+sealed trait Terrain { def bonus: Int }
+case object Plains extends Terrain { val bonus = 0 }
+case object Mountains extends Terrain { val bonus = 2 }
+case object Forest extends Terrain { val bonus = 1 }
+case object Fortress extends Terrain { val bonus = 1 }
+case object Volcanic extends Terrain { val bonus = 0 }
+case object Swamp extends Terrain { val bonus = 1 }
 
 object Terrain {
   def fromString(s: String): Terrain = s match {

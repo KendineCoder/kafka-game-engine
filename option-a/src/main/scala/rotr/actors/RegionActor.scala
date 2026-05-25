@@ -29,6 +29,7 @@ object RegionActor {
     id: String,
     controlledBy: String,
     threatLevel: Int,
+    terrainBonus: Int,
     fortified: Boolean,
     fortifyTurns: Int,
     unitsPresent: Set[String]
@@ -50,12 +51,13 @@ object RegionActor {
     id: String,
     controlledBy: String = "NEUTRAL",
     threatLevel: Int = 0,
+    terrainBonus: Int = 0,
     fortified: Boolean = false,
     fortifyTurns: Int = 0,
     unitsPresent: Set[String] = Set.empty
   )
 
-  def apply(regionId: String, initialControl: String, initialThreat: Int): Behavior[Command] = {
+  def apply(regionId: String, initialControl: String, initialThreat: Int, terrainBonus: Int): Behavior[Command] = {
     import akka.actor.typed.SupervisorStrategy
     import scala.concurrent.duration._
 
@@ -63,7 +65,7 @@ object RegionActor {
       Behaviors.supervise(
         EventSourcedBehavior[Command, Event, State](
           persistenceId = PersistenceId(TypeKey.name, regionId),
-          emptyState = State(id = regionId, controlledBy = initialControl, threatLevel = initialThreat),
+          emptyState = State(id = regionId, controlledBy = initialControl, threatLevel = initialThreat, terrainBonus = terrainBonus),
           commandHandler = (state, command) => handleCommand(regionId, state, command),
           eventHandler = (state, event) => handleEvent(state, event)
         )
@@ -114,7 +116,7 @@ object RegionActor {
 
       case GetState(replyTo) =>
         Effect.reply(replyTo)(RegionStateResponse(
-          state.id, state.controlledBy, state.threatLevel, state.fortified, state.fortifyTurns, state.unitsPresent
+          state.id, state.controlledBy, state.threatLevel, state.terrainBonus, state.fortified, state.fortifyTurns, state.unitsPresent
         ))
     }
   }
