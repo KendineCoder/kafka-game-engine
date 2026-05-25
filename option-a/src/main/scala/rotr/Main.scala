@@ -7,6 +7,9 @@ import akka.cluster.sharding.typed.scaladsl.{ClusterSharding, Entity}
 import rotr.actors.{PathActor, RegionActor, RingBearerActor, UnitActor, WorldStateActor}
 import rotr.http.ApiRouter
 import rotr.kafka.{EventProducer, OrderConsumer, Topology1, Topology2}
+import akka.actor.typed.SupervisorStrategy
+import scala.concurrent.duration._
+import akka.actor.typed.scaladsl.Behaviors.Supervise
 import rotr.models.UnitConfig
 import com.typesafe.config.ConfigFactory
 import org.apache.kafka.streams.KafkaStreams
@@ -58,6 +61,11 @@ object Main {
       sharding.init(Entity(WorldStateActor.TypeKey) { _ =>
         WorldStateActor()
       })
+      
+      // Initialize AnalysisActor as Cluster Singleton
+      val analysisSingleton = akka.cluster.typed.ClusterSingleton(system).init(
+        akka.cluster.typed.SingletonActor(rotr.actors.AnalysisActor(), "AnalysisActor")
+      )
 
       // Initialize Kafka Producers & Consumers
       EventProducer.init(schemaRegistryUrl, bootstrapServers)

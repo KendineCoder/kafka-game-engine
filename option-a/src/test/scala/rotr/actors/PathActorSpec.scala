@@ -2,127 +2,121 @@ package rotr.actors
 
 import akka.actor.testkit.typed.scaladsl.ScalaTestWithActorTestKit
 import org.scalatest.wordspec.AnyWordSpecLike
+import rotr.actors.PathActor._
 
 class PathActorSpec extends ScalaTestWithActorTestKit with AnyWordSpecLike {
 
-  "A PathActor" should {
-    
+  "A PathActor" must {
     "1. OPEN + ThreatPath -> THREATENED" in {
-      val pathActor = testKit.spawn(PathActor("path-1"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path"))
+      path ! ThreatPath(probe.ref)
+      probe.expectMessage(Accepted("Path Threatened"))
 
-      pathActor ! PathActor.ThreatPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Threatened"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.status == "THREATENED")
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path", "THREATENED", 0, 0))
     }
 
     "2. THREATENED + BlockPath -> BLOCKED" in {
-      val pathActor = testKit.spawn(PathActor("path-2"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-2"))
+      path ! ThreatPath(probe.ref)
+      path ! BlockPath(probe.ref)
+      probe.expectMessage(Accepted("Path Threatened"))
+      probe.expectMessage(Accepted("Path Blocked"))
 
-      pathActor ! PathActor.ThreatPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Threatened"))
-
-      pathActor ! PathActor.BlockPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Blocked"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.status == "BLOCKED")
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-2", "BLOCKED", 0, 0))
     }
 
     "3. BLOCKED + MaiaAbility (Gandalf) -> TEMPORARILY_OPEN, timer=2" in {
-      val pathActor = testKit.spawn(PathActor("path-3"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-3"))
+      path ! ThreatPath(probe.ref)
+      path ! BlockPath(probe.ref)
+      probe.expectMessage(Accepted("Path Threatened"))
+      probe.expectMessage(Accepted("Path Blocked"))
 
-      pathActor ! PathActor.BlockPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Blocked"))
+      path ! MaiaAbility("gandalf", probe.ref)
+      probe.expectMessage(Accepted("Path Temporarily Opened"))
 
-      pathActor ! PathActor.MaiaAbilityGandalf(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Gandalf Opened"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.status == "TEMPORARILY_OPEN")
-      assert(state.tempOpenTurns == 2)
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-3", "TEMPORARILY_OPEN", 0, 2))
     }
 
     "4. TEMPORARILY_OPEN + timer=0, blocker present -> BLOCKED" in {
-      val pathActor = testKit.spawn(PathActor("path-4"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-4"))
+      path ! ThreatPath(probe.ref)
+      path ! BlockPath(probe.ref)
+      path ! MaiaAbility("gandalf", probe.ref)
+      
+      // Drain messages
+      probe.expectMessage(Accepted("Path Threatened"))
+      probe.expectMessage(Accepted("Path Blocked"))
+      probe.expectMessage(Accepted("Path Temporarily Opened"))
 
-      pathActor ! PathActor.BlockPath(probe.ref)
-      probe.receiveMessage()
-      pathActor ! PathActor.MaiaAbilityGandalf(probe.ref)
-      probe.receiveMessage() // timer is 2
+      // Decrement timers
+      path ! DecrementTempTimer(blockerPresent = true, probe.ref)
+      probe.expectMessage(Accepted("Timer decremented"))
+      path ! DecrementTempTimer(blockerPresent = true, probe.ref)
+      probe.expectMessage(Accepted("Timer decremented")) // Hits 0 and should block
 
-      pathActor ! PathActor.DecrementTempTimer(blockerPresent = true, probe.ref)
-      probe.expectMessage(PathActor.Accepted("Decremented")) // timer is 1
-
-      pathActor ! PathActor.DecrementTempTimer(blockerPresent = true, probe.ref)
-      probe.expectMessage(PathActor.Accepted("Reverted to BLOCKED")) // timer is 0
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.status == "BLOCKED")
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-4", "BLOCKED", 0, 0))
     }
 
     "5. BLOCKED + ClearPath -> OPEN" in {
-      val pathActor = testKit.spawn(PathActor("path-5"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-5"))
+      path ! ThreatPath(probe.ref)
+      path ! BlockPath(probe.ref)
+      path ! ClearPath(probe.ref)
 
-      pathActor ! PathActor.BlockPath(probe.ref)
-      probe.receiveMessage()
+      probe.expectMessage(Accepted("Path Threatened"))
+      probe.expectMessage(Accepted("Path Blocked"))
+      probe.expectMessage(Accepted("Path Cleared"))
 
-      pathActor ! PathActor.ClearPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Cleared"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.status == "OPEN")
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-5", "OPEN", 0, 0))
     }
 
     "6. Any + SearchPath -> surveillanceLevel increases (max 3)" in {
-      val pathActor = testKit.spawn(PathActor("path-6"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-6"))
+      
+      path ! SearchPath(probe.ref)
+      probe.expectMessage(Accepted("Path Searched"))
+      
+      path ! SearchPath(probe.ref)
+      probe.expectMessage(Accepted("Path Searched"))
+      
+      path ! SearchPath(probe.ref)
+      probe.expectMessage(Accepted("Path Searched"))
+      
+      path ! SearchPath(probe.ref)
+      probe.expectMessage(Accepted("Path Searched (Max Level)"))
 
-      pathActor ! PathActor.SearchPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Searched"))
-
-      pathActor ! PathActor.SearchPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Searched"))
-
-      pathActor ! PathActor.SearchPath(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Searched"))
-
-      pathActor ! PathActor.SearchPath(probe.ref)
-      probe.expectMessage(PathActor.Rejected("Max surveillance reached"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.surveillanceLevel == 3)
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-6", "OPEN", 3, 0))
     }
 
     "7. Any + MaiaAbility (Saruman) -> surveillanceLevel=3, PathCorrupted emitted" in {
-      val pathActor = testKit.spawn(PathActor("path-7"))
-      val probe = testKit.createTestProbe[PathActor.Confirmation]()
-      val stateProbe = testKit.createTestProbe[PathActor.PathStateResponse]()
+      val probe = createTestProbe[Confirmation]()
+      val path = spawn(PathActor("test-path-7"))
+      
+      path ! MaiaAbility("saruman", probe.ref)
+      probe.expectMessage(Accepted("Path Corrupted"))
 
-      pathActor ! PathActor.MaiaAbilitySaruman(probe.ref)
-      probe.expectMessage(PathActor.Accepted("Corrupted by Saruman"))
-
-      pathActor ! PathActor.GetState(stateProbe.ref)
-      val state = stateProbe.receiveMessage()
-      assert(state.surveillanceLevel == 3)
+      val stateProbe = createTestProbe[State]()
+      path ! GetState(stateProbe.ref)
+      stateProbe.expectMessage(State("test-path-7", "OPEN", 3, 0))
     }
   }
 }

@@ -8,6 +8,8 @@ import akka.persistence.typed.scaladsl.{Effect, EventSourcedBehavior, ReplyEffec
 import rotr.models.Side
 
 object RegionActor {
+  case class IllegalOrderException(msg: String) extends RuntimeException(msg)
+
   val TypeKey: EntityTypeKey[Command] = EntityTypeKey[Command]("RegionActor")
 
   // Commands
@@ -54,11 +56,21 @@ object RegionActor {
   )
 
   def apply(regionId: String, initialControl: String, initialThreat: Int): Behavior[Command] = {
-    EventSourcedBehavior[Command, Event, State](
-      persistenceId = PersistenceId(TypeKey.name, regionId),
-      emptyState = State(id = regionId, controlledBy = initialControl, threatLevel = initialThreat),
-      commandHandler = (state, command) => handleCommand(regionId, state, command),
-      eventHandler = (state, event) => handleEvent(state, event)
+    import akka.actor.typed.SupervisorStrategy
+    import scala.concurrent.duration._
+
+    Behaviors.supervise(
+      Behaviors.supervise(
+        EventSourcedBehavior[Command, Event, State](
+          persistenceId = PersistenceId(TypeKey.name, regionId),
+          emptyState = State(id = regionId, controlledBy = initialControl, threatLevel = initialThreat),
+          commandHandler = (state, command) => handleCommand(regionId, state, command),
+          eventHandler = (state, event) => handleEvent(state, event)
+        )
+      ).onFailure[IllegalOrderException](SupervisorStrategy.resume)
+    ).onFailure[Exception](
+      SupervisorStrategy.restartWithBackoff(minBackoff = 200.millis, maxBackoff = 30.seconds, randomFactor = 0.2)
+        .withMaxRestarts(5, 60.seconds)
     )
   }
 

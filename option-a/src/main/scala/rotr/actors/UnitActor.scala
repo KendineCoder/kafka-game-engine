@@ -6,6 +6,8 @@ import akka.cluster.sharding.typed.scaladsl.EntityTypeKey
 import akka.persistence.typed.PersistenceId
 import akka.persistence.typed.scaladsl.{Effect, EventSourcedBehavior, ReplyEffect}
 import rotr.models.UnitConfig
+import akka.actor.typed.SupervisorStrategy
+import scala.concurrent.duration._
 
 object UnitActor {
   val TypeKey: EntityTypeKey[Command] = EntityTypeKey[Command]("UnitActor")
@@ -67,16 +69,18 @@ object UnitActor {
   )
 
   def apply(unitId: String, config: UnitConfig): Behavior[Command] = {
-    // Ring bearer region is technically "" for public, but this actor holds trueRegion for now.
-    // Wait, the PDF says: "UnitActor Shard key: unit id... region: always "" for ring-bearer".
-    // RingBearer true region is held by RingBearerActor. So UnitActor state for ring-bearer should just be "".
     val initialRegion = if (config.unitClass == "RingBearer") "" else config.startRegion
 
-    EventSourcedBehavior[Command, Event, State](
-      persistenceId = PersistenceId(TypeKey.name, unitId),
-      emptyState = State(id = unitId, region = initialRegion, strength = config.strength),
-      commandHandler = (state, command) => handleCommand(state, command, config),
-      eventHandler = (state, event) => handleEvent(state, event)
+    Behaviors.supervise(
+      EventSourcedBehavior[Command, Event, State](
+        persistenceId = PersistenceId(TypeKey.name, unitId),
+        emptyState = State(id = unitId, region = initialRegion, strength = config.strength),
+        commandHandler = (state, command) => handleCommand(state, command, config),
+        eventHandler = (state, event) => handleEvent(state, event)
+      )
+    ).onFailure[Exception](
+      SupervisorStrategy.restartWithBackoff(minBackoff = 200.millis, maxBackoff = 30.seconds, randomFactor = 0.2)
+        .withMaxRestarts(5, 60.seconds)
     )
   }
 
