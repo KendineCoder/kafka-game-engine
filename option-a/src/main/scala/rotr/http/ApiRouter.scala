@@ -29,6 +29,8 @@ object ApiRouter {
   implicit val startRequestFormat: RootJsonFormat[StartRequest] = jsonFormat1(StartRequest)
   implicit val orderRequestFormat: RootJsonFormat[OrderRequest] = jsonFormat5(OrderRequest)
 
+  var submittedOrdersByTurn = scala.collection.mutable.Map[Int, scala.collection.mutable.Set[String]]()
+
   def routes(schemaRegistryUrl: String, bootstrapServers: String, allUnits: Map[String, rotr.models.UnitConfig])(implicit system: ActorSystem[_]): Route = {
     import akka.http.scaladsl.marshalling.sse.EventStreamMarshalling._
     
@@ -67,25 +69,46 @@ object ApiRouter {
     path("order") {
       post {
         entity(as[OrderRequest]) { req =>
-          // Publish to game.orders.raw using EventProducer
-          val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
-            {"name": "playerId", "type": "string"},
-            {"name": "unitId", "type": "string"},
-            {"name": "orderType", "type": "string"},
-            {"name": "payload", "type": "bytes"},
-            {"name": "turn", "type": "int"},
-            {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
-          ]}"""
-          val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
-          record.put("playerId", req.playerId)
-          record.put("unitId", req.unitId)
-          record.put("orderType", req.orderType)
-          record.put("payload", java.nio.ByteBuffer.wrap(req.payload.getBytes("UTF-8")))
-          record.put("turn", req.turn)
-          record.put("timestamp", System.currentTimeMillis())
-          val key = if (req.orderType == "END_TURN") "SYSTEM_TURN_SYNC" else req.playerId
-          EventProducer.publish("game.orders.validated", key, record)
-          complete("202 Accepted")
+          val sharding = ClusterSharding(system)
+          import system.executionContext
+          implicit val timeout: Timeout = 3.seconds
+          import scala.concurrent.Await
+          
+          val stateF = sharding.entityRefFor(rotr.actors.WorldStateActor.TypeKey, "singleton").ask[rotr.actors.WorldStateActor.WorldStateResponse](ref => rotr.actors.WorldStateActor.GetWorldState(ref))
+          val currentTurn = Await.result(stateF, timeout.duration).turn
+
+          if (req.turn != currentTurn && req.orderType != "END_TURN") {
+              complete(akka.http.scaladsl.model.HttpResponse(400, entity = "WRONG_TURN"))
+          } else {
+              val ordersThisTurn = submittedOrdersByTurn.getOrElseUpdate(currentTurn, scala.collection.mutable.Set[String]())
+              
+              if (req.orderType != "END_TURN" && ordersThisTurn.contains(req.unitId)) {
+                  complete(akka.http.scaladsl.model.HttpResponse(400, entity = "DUPLICATE_UNIT_ORDER"))
+              } else {
+                  if (req.orderType != "END_TURN") {
+                      ordersThisTurn += req.unitId
+                  }
+                  // Publish to game.orders.raw using EventProducer
+                  val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
+                    {"name": "playerId", "type": "string"},
+                    {"name": "unitId", "type": "string"},
+                    {"name": "orderType", "type": "string"},
+                    {"name": "payload", "type": "bytes"},
+                    {"name": "turn", "type": "int"},
+                    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                  ]}"""
+                  val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                  record.put("playerId", req.playerId)
+                  record.put("unitId", req.unitId)
+                  record.put("orderType", req.orderType)
+                  record.put("payload", java.nio.ByteBuffer.wrap(req.payload.getBytes("UTF-8")))
+                  record.put("turn", req.turn)
+                  record.put("timestamp", System.currentTimeMillis())
+                  val key = if (req.orderType == "END_TURN") "SYSTEM_TURN_SYNC" else req.playerId
+                  EventProducer.publish("game.orders.validated", key, record)
+                  complete("202 Accepted")
+              }
+          }
         }
       }
     } ~
@@ -93,7 +116,39 @@ object ApiRouter {
       path("available") {
         get {
           parameters("unitId".as[String], "playerId".as[String]) { (unitId, playerId) =>
-            complete(s"Available orders for $unitId (Player: $playerId)")
+            val sharding = ClusterSharding(system)
+            import system.executionContext
+            implicit val timeout: Timeout = 3.seconds
+            import scala.concurrent.Await
+            
+            val stateF = sharding.entityRefFor(rotr.actors.WorldStateActor.TypeKey, "singleton").ask[rotr.actors.WorldStateActor.WorldStateResponse](ref => rotr.actors.WorldStateActor.GetWorldState(ref))
+            val currentTurn = Await.result(stateF, timeout.duration).turn
+            
+            val ordersThisTurn = submittedOrdersByTurn.getOrElse(currentTurn, scala.collection.mutable.Set[String]())
+            val unitConfOpt = allUnits.get(unitId)
+            
+            val expectedSide = if (playerId == "player1") rotr.models.FreePeoples else rotr.models.Shadow
+            if (unitConfOpt.isEmpty || unitConfOpt.get.side != expectedSide) {
+                complete("[]")
+            } else if (ordersThisTurn.contains(unitId)) {
+                complete("[]")
+            } else {
+                val conf = unitConfOpt.get
+                val baseOrders = scala.collection.mutable.ListBuffer("ASSIGN_ROUTE", "REDIRECT_UNIT")
+                if (conf.unitClass == "RingBearer") baseOrders += "DESTROY_RING"
+                if (conf.maia) baseOrders += "MAIA_ABILITY"
+                if (conf.unitClass == "Nazgul") {
+                    baseOrders += "BLOCK_PATH"
+                    baseOrders += "SEARCH_PATH"
+                    baseOrders += "DEPLOY_NAZGUL"
+                }
+                baseOrders += "ATTACK_REGION"
+                baseOrders += "REINFORCE_REGION"
+                if (conf.unitClass == "GondorArmy") baseOrders += "FORTIFY_REGION"
+                
+                import spray.json._
+                complete(baseOrders.toList.toJson.compactPrint)
+            }
           }
         }
       }
@@ -230,8 +285,27 @@ object ApiRouter {
                     jsonStr = s"""{"type":"RegionCaptured", "region": "${record.get("regionId")}", "newClass": "$sideClass"}"""
                 } else if (msg.key() == "BattleResolved") {
                     jsonStr = s"""{"type":"BattleResolved", "region": "${record.get("regionId")}", "attackerWon": ${record.get("attackerWon")}, "attackerStrength": ${record.get("attackerStrength")}, "defenderStrength": ${record.get("defenderStrength")}}"""
+                } else if (msg.key() == "UnitMoved") {
+                    val uId = record.get("unitId").toString
+                    val toReg = record.get("toRegion").toString
+                    if (side == "SHADOW" && uId == "ring-bearer") {
+                        jsonStr = s"""{"type":"noop"}"""
+                    } else {
+                        jsonStr = s"""{"type":"UnitMoved", "unitId": "$uId", "toRegion": "$toReg"}"""
+                    }
+                } else if (msg.key() == "RingBearerSpotted") {
+                    if (side == "FREE_PEOPLES") {
+                        jsonStr = s"""{"type":"noop"}"""
+                    } else {
+                        jsonStr = s"""{"type":"RingBearerSpotted", "pathId": "${record.get("pathId")}"}"""
+                    }
+                } else if (msg.key() == "RingBearerDetected") {
+                    if (side == "FREE_PEOPLES") {
+                        jsonStr = s"""{"type":"noop"}"""
+                    } else {
+                        jsonStr = s"""{"type":"RingBearerDetected", "regionId": "${record.get("regionId")}"}"""
+                    }
                 }
-
                 ServerSentEvent(jsonStr)
               }.keepAlive(1.second, () => ServerSentEvent.heartbeat)
   

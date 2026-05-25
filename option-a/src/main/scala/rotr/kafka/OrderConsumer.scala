@@ -107,15 +107,45 @@ object OrderConsumer {
                         })
                         val unitStates = Await.result(unitStatesF, 5.seconds)
                         unitStates.filter(s => s.route.nonEmpty && s.routeIdx < s.route.length).foreach { state =>
-                            val nextRegion = resolveDestination(state.region, state.route(state.routeIdx))
-                            sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.MoveUnit(nextRegion, system.ignoreRef)
+                            val pathId = state.route(state.routeIdx)
+                            val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
+                            
+                            val isBlockedForUnit = pathState.status == "BLOCKED" && allUnits(state.id).side == rotr.models.FreePeoples
+                            
+                            if (!isBlockedForUnit) {
+                                val nextRegion = resolveDestination(state.region, pathId)
+                                sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
+                                
+                                val mvSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [
+                                  {"name": "unitId", "type": "string"},
+                                  {"name": "toRegion", "type": "string"}
+                                ]}"""
+                                val mvSchema = new org.apache.avro.Schema.Parser().parse(mvSchemaStr)
+                                val rEventMv = new org.apache.avro.generic.GenericData.Record(mvSchema)
+                                rEventMv.put("unitId", state.id)
+                                rEventMv.put("toRegion", nextRegion)
+                                EventProducer.publish("game.broadcast", "UnitMoved", rEventMv)
+                                
+                                val regSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RegionControlChanged", "fields": [
+                                  {"name": "regionId", "type": "string"},
+                                  {"name": "controlledBy", "type": "string"}
+                                ]}"""
+                                val regSchema = new org.apache.avro.Schema.Parser().parse(regSchemaStr)
+                                val rEventReg = new org.apache.avro.generic.GenericData.Record(regSchema)
+                                rEventReg.put("regionId", nextRegion)
+                                rEventReg.put("controlledBy", if(allUnits(state.id).side == rotr.models.FreePeoples) "FREE_PEOPLES" else "SHADOW")
+                                EventProducer.publish("game.broadcast", "RegionControlChanged", rEventReg)
+                            }
                         }
 
                         // Auto-advance Ring Bearer
                         val rbState = Await.result(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref)), 3.seconds)
                         if (rbState.route.nonEmpty && rbState.routeIdx < rbState.route.length) {
-                            val nextRegion = resolveDestination(rbState.trueRegion, rbState.route(rbState.routeIdx))
-                            sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.MoveUnit(nextRegion, system.ignoreRef)
+                            val pathId = rbState.route(rbState.routeIdx)
+                            val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
+                            if (pathState.status != "BLOCKED") {
+                                val nextRegion = resolveDestination(rbState.trueRegion, pathId)
+                                sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
                             
                             val rbSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerMoved", "fields": [
                               {"name": "trueRegion", "type": "string"},
@@ -128,6 +158,7 @@ object OrderConsumer {
                             rbEvent.put("turn", OrderConsumerState.currentTurn)
                             rbEvent.put("timestamp", System.currentTimeMillis())
                             EventProducer.publish("game.ring.position", "ring-bearer", rbEvent)
+                            }
                         }
 
                         // Step 8: Attack Region
@@ -285,11 +316,7 @@ object OrderConsumer {
       val isSaruman = unitConf.maia && unitConf.side == rotr.models.Shadow
       val isFrodo = unitConf.unitClass == "RingBearer"
       
-      if (orderType == "MOVE_UNIT" && isGuard) {
-          val region = payload.replace("\"", "")
-          OrderConsumerState.guardLocation = region
-          sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.MoveUnit(region, system.ignoreRef)
-      } else if (orderType == "ASSIGN_ROUTE") {
+      if (orderType == "ASSIGN_ROUTE") {
           import spray.json._
           import DefaultJsonProtocol._
           try {
@@ -322,36 +349,14 @@ object OrderConsumer {
       } else if (orderType == "SEARCH_PATH") {
           val pathId = payload.replace("\"", "")
           sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.SearchPath(system.ignoreRef)
-      } else if (orderType == "ATTACK_REGION" || orderType == "MOVE_UNIT") {
+      } else if (orderType == "ATTACK_REGION") {
           val region = payload.replace("\"", "")
           
-          if (orderType == "ATTACK_REGION" && region == "isengard" && unitConf.side == rotr.models.FreePeoples) {
+          if (region == "isengard" && unitConf.side == rotr.models.FreePeoples) {
               system.log.info("Isengard attacked by Free Peoples. Saruman is now disabled.")
               OrderConsumerState.isengardDestroyed = true
           }
 
-          if (isNazgul && OrderConsumerState.nazgulBlockedPaths.contains(unitId)) {
-              val oldPath = OrderConsumerState.nazgulBlockedPaths(unitId)
-              system.log.info(s"Nazgul moved away. Path $oldPath reverts to OPEN.")
-              sharding.entityRefFor(PathActor.TypeKey, oldPath) ! PathActor.ClearPath(system.ignoreRef)
-              OrderConsumerState.nazgulBlockedPaths -= unitId
-          }
-
-          if (isFrodo) {
-              sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.MoveUnit(region, system.ignoreRef)
-          } else {
-              sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.MoveUnit(region, system.ignoreRef)
-          }
-          
-          val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [
-            {"name": "unitId", "type": "string"},
-            {"name": "toRegion", "type": "string"}
-          ]}"""
-          val schema = new org.apache.avro.Schema.Parser().parse(schemaStr)
-          val rEvent = new org.apache.avro.generic.GenericData.Record(schema)
-          rEvent.put("unitId", unitId)
-          rEvent.put("toRegion", region)
-          EventProducer.publish("game.broadcast", "UnitMoved", rEvent)(system)
       } else if (orderType == "MAIA_ABILITY") {
           val pathId = payload.replace("\"", "")
           if (unitConf.maia) {

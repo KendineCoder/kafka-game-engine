@@ -16,7 +16,8 @@
                     <option value="FREE_PEOPLES">Light Side (Free Peoples)</option>
                     <option value="SHADOW">Dark Side (The Shadow)</option>
                 </select>
-                <button id="start-btn">Start Game</button>
+                <button id="start-btn">Reset Game</button>
+                <button id="connect-btn">Connect to Game</button>
             </div>
             <div id="game-info">
                 <span>Turn: <strong id="turn-display">0</strong></span>
@@ -361,22 +362,13 @@
                         
                         <label for="order-type">Order Type:</label>
                         <select id="order-type">
-                            <option value="MOVE_UNIT">Move Unit</option>
-                            <option value="ASSIGN_ROUTE">Assign Route</option>
-                            <option value="REDIRECT_UNIT">Redirect Unit</option>
-                            <option value="DESTROY_RING">Destroy Ring</option>
-                            <option value="MAIA_ABILITY">Maia Ability</option>
-                            <option value="BLOCK_PATH">Block Path</option>
-                            <option value="SEARCH_PATH">Search Path</option>
-                            <option value="ATTACK_REGION">Attack Region</option>
-                            <option value="REINFORCE_REGION">Reinforce Region</option>
-                            <option value="FORTIFY_REGION">Fortify Region</option>
-                            <option value="DEPLOY_NAZGUL">Deploy Nazgul</option>
+                            <option value="">Select a unit first...</option>
                         </select>
 
                         <div id="order-payload">
                             <label for="payload-input">Target/Path IDs:</label>
                             <select id="payload-input"></select>
+                            <input type="text" id="payload-text-input" placeholder='e.g. ["shire-bree", "bree-rivendell"]' style="display: none; width: 100%; box-sizing: border-box;" />
                         </div>
 
                         <button type="submit" class="btn">Submit Order</button>

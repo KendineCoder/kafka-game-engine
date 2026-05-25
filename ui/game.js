@@ -38,8 +38,8 @@ document.addEventListener('DOMContentLoaded', () => {
         switch(event.type) {
             case 'WorldStateSnapshot':
                 logEvent('System', 'World state updated');
-                if (event.ringBearer && event.ringBearer.trueRegion) {
-                    moveUnitIconOnMap('frodo-1', event.ringBearer.trueRegion);
+                if (event.data && event.data.ringBearer && event.data.ringBearer.trueRegion) {
+                    moveUnitIconOnMap('ring-bearer', event.data.ringBearer.trueRegion);
                 }
                 break;
             case 'RegionCaptured':
@@ -64,13 +64,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 break;
             case 'RingBearerDetected':
                 logEvent('Alert', `Ring Bearer Detected at ${event.regionId}!`);
+                moveUnitIconOnMap('ring-bearer', event.regionId);
+                const frodoIcon = document.getElementById('icon-ring-bearer');
+                if (frodoIcon) frodoIcon.style.display = 'block';
                 break;
             case 'RingBearerSpotted':
                 logEvent('Alert', `Ring Bearer Spotted on path ${event.pathId}!`);
                 break;
+            case 'RingBearerMoved':
+                logEvent('System', `Ring Bearer moved to ${event.region}`);
+                moveUnitIconOnMap('ring-bearer', event.region);
+                if (document.getElementById('unit-select').value === 'ring-bearer') {
+                    updateSelectedUnitLocation();
+                }
+                break;
             case 'UnitMoved':
-                logEvent('System', `Unit ${event.unitId} moved to ${event.toRegion}`);
-                moveUnitIconOnMap(event.unitId, event.toRegion);
+                logEvent('System', `Unit ${event.unitId} moved to ${event.region}`);
+                moveUnitIconOnMap(event.unitId, event.region);
+                if (document.getElementById('unit-select').value === event.unitId) {
+                    updateSelectedUnitLocation();
+                }
                 break;
             default:
                 logEvent('Event', event.type);
@@ -96,6 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 moveUnitIconOnMap(uId, u.startRegion);
             }
         });
+        playerSideSelect.dispatchEvent(new Event('change'));
         if (eventSource) {
             eventSource.close();
             eventSource = null;
@@ -126,6 +140,21 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    const connectBtn = document.getElementById('connect-btn');
+    if (connectBtn) {
+        connectBtn.addEventListener('click', () => {
+            logEvent('System', 'Connecting to existing game session...');
+            connectSSE();
+            fetch('http://localhost:8080/game/start', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'HVH' })
+            }).then(res => {
+                if(res.ok) logEvent('System', 'Game session attached.');
+            }).catch(err => logEvent('Error', 'Failed to reach backend API.'));
+        });
+    }
+
     // Filter units based on player side
     const unitSelect = document.getElementById('unit-select');
     const unitOptGroups = Array.from(unitSelect.querySelectorAll('optgroup'));
@@ -140,19 +169,63 @@ document.addEventListener('DOMContentLoaded', () => {
                 unitSelect.appendChild(group.cloneNode(true));
             }
         });
+        unitSelect.dispatchEvent(new Event('change'));
     }
 
-    playerSideSelect.addEventListener('change', updateUnitSelection);
+    unitSelect.addEventListener('change', () => {
+        const side = playerSideSelect.value;
+        const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';
+        const unitId = unitSelect.value;
+        if (!unitId) return;
+
+        fetch(`http://localhost:8080/orders/available?unitId=${unitId}&playerId=${playerId}`)
+            .then(res => res.json())
+            .then(orders => {
+                orderTypeSelect.innerHTML = '';
+                if (orders.length === 0) {
+                    const opt = document.createElement('option');
+                    opt.value = "";
+                    opt.textContent = "No Orders Available";
+                    orderTypeSelect.appendChild(opt);
+                } else {
+                    orders.forEach(o => {
+                        const opt = document.createElement('option');
+                        opt.value = o;
+                        opt.textContent = o;
+                        orderTypeSelect.appendChild(opt);
+                    });
+                }
+                orderTypeSelect.dispatchEvent(new Event('change'));
+            }).catch(e => {
+                console.error("Failed to fetch available orders", e);
+                orderTypeSelect.innerHTML = '<option value="">Error fetching orders</option>';
+            });
+    });
+
+    playerSideSelect.addEventListener('change', () => {
+        updateUnitSelection();
+        const frodoIcon = document.getElementById('icon-ring-bearer');
+        if (frodoIcon) {
+            frodoIcon.style.display = playerSideSelect.value === 'SHADOW' ? 'none' : 'block';
+        }
+    });
     updateUnitSelection(); // Initial call
 
     // --- COMBAT SIMULATION DATA (Client-Side Mock for Demo) ---
     const unitDb = {
-        "frodo-1": { name: "Frodo", side: "FREE_PEOPLES", strength: 1, leadership: false, ignoresFortress: false },
-        "aragorn-1": { name: "Aragorn", side: "FREE_PEOPLES", strength: 5, leadership: true, leadershipBonus: 1, ignoresFortress: false },
-        "gandalf-1": { name: "Gandalf", side: "FREE_PEOPLES", strength: 4, leadership: false, ignoresFortress: false },
-        "nazgul-1": { name: "Nazgul", side: "SHADOW", strength: 3, leadership: false, ignoresFortress: false },
-        "saruman-1": { name: "Saruman", side: "SHADOW", strength: 4, leadership: false, ignoresFortress: false },
-        "uruk-1": { name: "Uruk-hai", side: "SHADOW", strength: 5, leadership: false, ignoresFortress: true }
+        "ring-bearer": { name: "Frodo", side: "FREE_PEOPLES", startRegion: "the-shire" },
+        "aragorn": { name: "Aragorn", side: "FREE_PEOPLES", startRegion: "rivendell" },
+        "gandalf": { name: "Gandalf", side: "FREE_PEOPLES", startRegion: "rivendell" },
+        "legolas": { name: "Legolas", side: "FREE_PEOPLES", startRegion: "rivendell" },
+        "gimli": { name: "Gimli", side: "FREE_PEOPLES", startRegion: "rivendell" },
+        "rohan-cavalry": { name: "Rohan Cavalry", side: "FREE_PEOPLES", startRegion: "edoras" },
+        "gondor-army": { name: "Gondor Army", side: "FREE_PEOPLES", startRegion: "minas-tirith" },
+        "witch-king": { name: "The Witch-King", side: "SHADOW", startRegion: "minas-morgul" },
+        "nazgul-2": { name: "Nazgul 2", side: "SHADOW", startRegion: "minas-morgul" },
+        "nazgul-3": { name: "Nazgul 3", side: "SHADOW", startRegion: "minas-morgul" },
+        "saruman": { name: "Saruman", side: "SHADOW", startRegion: "isengard" },
+        "uruk-hai-legion": { name: "Uruk-hai Legion", side: "SHADOW", startRegion: "isengard" },
+        "sauron": { name: "Sauron", side: "SHADOW", startRegion: "mordor" }
     };
 
     const regionDb = {
@@ -168,7 +241,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const side = playerSideSelect.value;
         const unitId = document.getElementById('unit-select').value;
         const orderType = document.getElementById('order-type').value;
-        const payload = document.getElementById('payload-input').value;
+        let payload = document.getElementById('payload-input').value;
+        if (orderType === 'ASSIGN_ROUTE' || orderType === 'REDIRECT_UNIT') {
+            payload = document.getElementById('payload-text-input').value;
+        }
 
         const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';
 
@@ -342,43 +418,39 @@ document.addEventListener('DOMContentLoaded', () => {
         "fords-of-isen-to-isengard", "osgiliath-to-barad-dur"
     ];
 
-    const predefinedRoutes = [
-        '["shire-to-bree", "bree-to-weathertop"]',
-        '["rivendell-to-moria", "moria-to-lothlorien"]',
-        '["minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul"]'
-    ];
-
+    const textInput = document.getElementById('payload-text-input');
+    
     orderTypeSelect.addEventListener('change', (e) => {
         const type = e.target.value;
         payloadSelect.innerHTML = ''; // clear current options
         
         if (type === 'ASSIGN_ROUTE' || type === 'REDIRECT_UNIT') {
-            predefinedRoutes.forEach(route => {
-                let opt = document.createElement('option');
-                opt.value = route;
-                opt.text = "Route: " + route.replace(/["\[\]]/g, '');
-                payloadSelect.appendChild(opt);
-            });
-        } else if (type === 'MAIA_ABILITY' || type === 'BLOCK_PATH' || type === 'SEARCH_PATH') {
-            paths.forEach(p => {
-                let opt = document.createElement('option');
-                opt.value = p; 
-                opt.text = "Path: " + p;
-                payloadSelect.appendChild(opt);
-            });
-        } else if (type === 'DESTROY_RING') {
-            let opt = document.createElement('option');
-            opt.value = "";
-            opt.text = "None needed for DESTROY_RING";
-            payloadSelect.appendChild(opt);
+            payloadSelect.style.display = 'none';
+            textInput.style.display = 'block';
         } else {
-            // Region based: MOVE_UNIT, ATTACK_REGION, REINFORCE_REGION, FORTIFY_REGION, DEPLOY_NAZGUL
-            regions.forEach(r => {
+            payloadSelect.style.display = 'block';
+            textInput.style.display = 'none';
+            if (type === 'MAIA_ABILITY' || type === 'BLOCK_PATH' || type === 'SEARCH_PATH') {
+                paths.forEach(p => {
+                    let opt = document.createElement('option');
+                    opt.value = p; 
+                    opt.text = "Path: " + p;
+                    payloadSelect.appendChild(opt);
+                });
+            } else if (type === 'DESTROY_RING') {
                 let opt = document.createElement('option');
-                opt.value = r;
-                opt.text = "Region: " + r;
+                opt.value = "";
+                opt.text = "None needed for DESTROY_RING";
                 payloadSelect.appendChild(opt);
-            });
+            } else {
+                // Region based: ATTACK_REGION, REINFORCE_REGION, FORTIFY_REGION, DEPLOY_NAZGUL
+                regions.forEach(r => {
+                    let opt = document.createElement('option');
+                    opt.value = r;
+                    opt.text = "Region: " + r;
+                    payloadSelect.appendChild(opt);
+                });
+            }
         }
     });
     // Trigger initial updates
@@ -500,6 +572,7 @@ document.addEventListener('DOMContentLoaded', () => {
             moveUnitIconOnMap(uId, u.startRegion);
         }
     });
+    playerSideSelect.dispatchEvent(new Event('change'));
 
     // Initial setup
     logEvent('System', 'UI Initialized. Waiting to start game...');

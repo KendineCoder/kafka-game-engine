@@ -15,6 +15,7 @@ object RingBearerActor {
   case class AssignRoute(route: List[String], replyTo: ActorRef[Confirmation]) extends Command
   case class RedirectRoute(route: List[String], replyTo: ActorRef[Confirmation]) extends Command
   case class MoveUnit(toRegion: String, replyTo: ActorRef[Confirmation]) extends Command
+  case class AdvanceRoute(pathStatus: String, toRegion: String, replyTo: ActorRef[Confirmation]) extends Command
   case class SetExposed(exposed: Boolean, turn: Int, detectedRegion: Option[String], replyTo: ActorRef[Confirmation]) extends Command
   case class ResetExposed(replyTo: ActorRef[Confirmation]) extends Command
   case class GetState(replyTo: ActorRef[RingBearerState]) extends Command
@@ -69,6 +70,15 @@ object RingBearerActor {
 
       case MoveUnit(toRegion, replyTo) =>
         Effect.persist(Moved(toRegion)).thenReply(replyTo)(_ => Accepted("Moved"))
+
+      case AdvanceRoute(pathStatus, toRegion, replyTo) =>
+        if (state.route.isEmpty || state.routeIdx >= state.route.length) {
+          Effect.reply(replyTo)(Accepted("No route"))
+        } else if (pathStatus == "BLOCKED") {
+          Effect.reply(replyTo)(Accepted("Route Blocked"))
+        } else {
+          Effect.persist(Moved(toRegion)).thenReply(replyTo)(_ => Accepted("Moved"))
+        }
 
       case SetExposed(exposed, turn, detectedRegion, replyTo) =>
         Effect.persist(ExposedSet(exposed, turn, detectedRegion)).thenReply(replyTo)(_ => Accepted("Exposed set"))
