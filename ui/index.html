@@ -365,11 +365,16 @@
                             <option value="">Select a unit first...</option>
                         </select>
 
-                        <div id="order-payload">
-                            <label for="payload-input">Target/Path IDs:</label>
-                            <select id="payload-input"></select>
-                            <input type="text" id="payload-text-input" placeholder='e.g. ["shire-bree", "bree-rivendell"]' style="display: none; width: 100%; box-sizing: border-box;" />
-                        </div>
+                          <div id="order-payload">
+                              <label for="payload-input">Target/Path IDs:</label>
+                              <select id="payload-input"></select>
+                              
+                              <div id="route-select-container" style="display: none; width: 100%; box-sizing: border-box; align-items: center; gap: 5px;">
+                                  <select id="route-source" style="flex: 1; padding: 5px;"></select>
+                                  <span>to</span>
+                                  <select id="route-target" style="flex: 1; padding: 5px;"></select>
+                              </div>
+                          </div>
 
                         <button type="submit" class="btn">Submit Order</button>
                     </form>

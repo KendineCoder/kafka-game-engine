@@ -67,8 +67,44 @@ object OrderConsumer {
                         val attackOrders = orders.filter(_.orderType == "ATTACK_REGION")
                         val destroyOrders = orders.filter(_.orderType == "DESTROY_RING")
 
+                        import akka.util.Timeout
+                        import scala.concurrent.duration._
+                        import scala.concurrent.Await
+                        import scala.concurrent.Future
+                        import akka.actor.typed.scaladsl.AskPattern._
+                        implicit val timeout: Timeout = 5.seconds
+                        implicit val ec: scala.concurrent.ExecutionContext = system.executionContext
+                        
+                        val unitStatesF = Future.sequence(allUnits.keys.filter(_ != "ring-bearer").map { u =>
+                            sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref))
+                        })
+                        val unitStates = Await.result(unitStatesF, 5.seconds)
+
                         // Step 3: BlockPath & SearchPath
                         blockOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        
+                        // Check newly blocked paths for RouteCompromised
+                        val newlyBlocked = blockOrders.filter(_.orderType == "BLOCK_PATH").map(_.payload.replace("\"", ""))
+                        val compromisedUnits = scala.collection.mutable.Set[String]()
+                        newlyBlocked.foreach { path =>
+                            unitStates.foreach { u =>
+                                if (u.route.drop(u.routeIdx).contains(path)) {
+                                    compromisedUnits += u.id
+                                    val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RouteCompromised", "fields": [
+                                      {"name": "unitId", "type": "string"},
+                                      {"name": "pathId", "type": "string"},
+                                      {"name": "turn", "type": "int"},
+                                      {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                                    ]}"""
+                                    val record = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                                    record.put("unitId", u.id)
+                                    record.put("pathId", path)
+                                    record.put("turn", OrderConsumerState.currentTurn)
+                                    record.put("timestamp", System.currentTimeMillis())
+                                    EventProducer.publish("game.broadcast", "RouteCompromised", record)
+                                }
+                            }
+                        }
                         
                         // Step 4: ReinforceRegion & DeployNazgul
                         reinforceOrders.foreach(processOrder(_, allUnits, sharding, system))
@@ -80,61 +116,72 @@ object OrderConsumer {
                         maiaOrders.foreach(processOrder(_, allUnits, sharding, system))
 
                         // Step 7: Auto-advance (Move Unit / Routes)
-                        import akka.util.Timeout
-                        import scala.concurrent.duration._
-                        import scala.concurrent.Await
-                        import scala.concurrent.Future
-                        import akka.actor.typed.scaladsl.AskPattern._
-                        implicit val timeout: Timeout = 5.seconds
-                        implicit val ec: scala.concurrent.ExecutionContext = system.executionContext
-
                         moveOrders.foreach(processOrder(_, allUnits, sharding, system))
                         
                         def resolveDestination(currentRegion: String, pathId: String): String = {
-                            if (pathId.contains("-to-")) {
-                                pathId.split("-to-").last
-                            } else if (pathId.startsWith(currentRegion + "-")) {
-                                pathId.substring(currentRegion.length + 1)
-                            } else if (pathId.endsWith("-" + currentRegion)) {
-                                pathId.substring(0, pathId.length - currentRegion.length - 1)
+                            val endpoints = pathId.split("-to-")
+                            if (endpoints.length == 2) {
+                                if (endpoints(0) == currentRegion) endpoints(1)
+                                else if (endpoints(1) == currentRegion) endpoints(0)
+                                else currentRegion
                             } else {
                                 pathId // fallback
                             }
                         }
 
-                        val unitStatesF = Future.sequence(allUnits.keys.filter(_ != "ring-bearer").map { u =>
-                            sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref))
-                        })
-                        val unitStates = Await.result(unitStatesF, 5.seconds)
-                        unitStates.filter(s => s.route.nonEmpty && s.routeIdx < s.route.length).foreach { state =>
-                            val pathId = state.route(state.routeIdx)
-                            val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
-                            
-                            val isBlockedForUnit = pathState.status == "BLOCKED" && allUnits(state.id).side == rotr.models.FreePeoples
-                            
-                            if (!isBlockedForUnit) {
-                                val nextRegion = resolveDestination(state.region, pathId)
-                                sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
+                        unitStates.foreach { state =>
+                            if (state.route.nonEmpty && state.routeIdx < state.route.length && !compromisedUnits.contains(state.id)) {
+                                val pathId = state.route(state.routeIdx)
+                                val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
                                 
-                                val mvSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [
-                                  {"name": "unitId", "type": "string"},
-                                  {"name": "toRegion", "type": "string"}
-                                ]}"""
-                                val mvSchema = new org.apache.avro.Schema.Parser().parse(mvSchemaStr)
-                                val rEventMv = new org.apache.avro.generic.GenericData.Record(mvSchema)
-                                rEventMv.put("unitId", state.id)
-                                rEventMv.put("toRegion", nextRegion)
-                                EventProducer.publish("game.broadcast", "UnitMoved", rEventMv)
-                                
-                                val regSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RegionControlChanged", "fields": [
-                                  {"name": "regionId", "type": "string"},
-                                  {"name": "controlledBy", "type": "string"}
-                                ]}"""
-                                val regSchema = new org.apache.avro.Schema.Parser().parse(regSchemaStr)
-                                val rEventReg = new org.apache.avro.generic.GenericData.Record(regSchema)
-                                rEventReg.put("regionId", nextRegion)
-                                rEventReg.put("controlledBy", if(allUnits(state.id).side == rotr.models.FreePeoples) "FREE_PEOPLES" else "SHADOW")
-                                EventProducer.publish("game.broadcast", "RegionControlChanged", rEventReg)
+                                if (pathState.status != "BLOCKED") {
+                                    val nextRegion = resolveDestination(state.region, pathId)
+                                    sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
+                                    
+                                    val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [
+                                      {"name": "unitId", "type": "string"},
+                                      {"name": "toRegion", "type": "string"}
+                                    ]}"""
+                                    val schema = new org.apache.avro.Schema.Parser().parse(schemaStr)
+                                    val rEvent = new org.apache.avro.generic.GenericData.Record(schema)
+                                    rEvent.put("unitId", state.id)
+                                    rEvent.put("toRegion", nextRegion)
+                                    EventProducer.publish("game.broadcast", "UnitMoved", rEvent)
+                                    
+                                    if (allUnits(state.id).unitClass == "FellowshipGuard") {
+                                        OrderConsumerState.guardLocations += (state.id -> nextRegion)
+                                    }
+                                    if (allUnits(state.id).unitClass == "Nazgul") {
+                                        OrderConsumerState.nazgulBlockedPaths.find(_._1 == state.id).foreach { case (nid, pId) =>
+                                            val pEndpoints = pId.split("-to-").toSet
+                                            if (!pEndpoints.contains(nextRegion)) {
+                                                sharding.entityRefFor(PathActor.TypeKey, pId) ! PathActor.ClearPath(system.ignoreRef)
+                                                OrderConsumerState.nazgulBlockedPaths -= nid
+                                                system.log.info(s"Nazgul $nid left path $pId endpoints, path is unblocked.")
+                                            }
+                                        }
+                                    }
+                                    
+                                    if (state.routeIdx + 1 == state.route.length) {
+                                        val cSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RouteComplete", "fields": [
+                                          {"name": "unitId", "type": "string"},
+                                          {"name": "turn", "type": "int"},
+                                          {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                                        ]}"""
+                                        val cRecord = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(cSchemaStr))
+                                        cRecord.put("unitId", state.id)
+                                        cRecord.put("turn", OrderConsumerState.currentTurn)
+                                        cRecord.put("timestamp", System.currentTimeMillis())
+                                        EventProducer.publish("game.broadcast", "RouteComplete", cRecord)
+                                    }
+                                    
+                                    if (allUnits(state.id).unitClass == "GondorArmy" || allUnits(state.id).unitClass == "UrukHaiLegion") {
+                                        val rEventReg = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "RegionControlChanged", "fields": [{"name": "regionId", "type": "string"}, {"name": "controlledBy", "type": "string"}]}"""))
+                                        rEventReg.put("regionId", nextRegion)
+                                        rEventReg.put("controlledBy", if(allUnits(state.id).side == rotr.models.FreePeoples) "FREE_PEOPLES" else "SHADOW")
+                                        EventProducer.publish("game.broadcast", "RegionControlChanged", rEventReg)
+                                    }
+                                }
                             }
                         }
 
@@ -147,17 +194,45 @@ object OrderConsumer {
                                 val nextRegion = resolveDestination(rbState.trueRegion, pathId)
                                 sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
                             
-                            val rbSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerMoved", "fields": [
-                              {"name": "trueRegion", "type": "string"},
-                              {"name": "turn", "type": "int"},
-                              {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
-                            ]}"""
-                            val rbSchema = new org.apache.avro.Schema.Parser().parse(rbSchemaStr)
-                            val rbEvent = new org.apache.avro.generic.GenericData.Record(rbSchema)
-                            rbEvent.put("trueRegion", nextRegion)
-                            rbEvent.put("turn", OrderConsumerState.currentTurn)
-                            rbEvent.put("timestamp", System.currentTimeMillis())
-                            EventProducer.publish("game.ring.position", "ring-bearer", rbEvent)
+                              val rbSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerMoved", "fields": [
+                                {"name": "trueRegion", "type": "string"},
+                                {"name": "turn", "type": "int"},
+                                {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                              ]}"""
+                              val rbSchema = new org.apache.avro.Schema.Parser().parse(rbSchemaStr)
+                              val rbEvent = new org.apache.avro.generic.GenericData.Record(rbSchema)
+                              rbEvent.put("trueRegion", nextRegion)
+                              rbEvent.put("turn", OrderConsumerState.currentTurn)
+                              rbEvent.put("timestamp", System.currentTimeMillis())
+                              EventProducer.publish("game.ring.position", "ring-bearer", rbEvent)
+                              
+                              if (pathState.surveillanceLevel >= 1 && OrderConsumerState.currentTurn > 3) {
+                                  sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.SetExposed(true, OrderConsumerState.currentTurn, Some(nextRegion), system.ignoreRef)
+                                  val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerSpotted", "fields": [
+                                    {"name": "regionId", "type": "string"},
+                                    {"name": "turn", "type": "int"},
+                                    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                                  ]}"""
+                                  val record = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                                  record.put("regionId", nextRegion)
+                                  record.put("turn", OrderConsumerState.currentTurn)
+                                  record.put("timestamp", System.currentTimeMillis())
+                                  EventProducer.publish("game.ring.spotted", "ring-bearer", record)
+                              }
+                              if (pathState.surveillanceLevel == 3 && OrderConsumerState.currentTurn <= 3) {
+                                  // Saruman overrides the turn <= 3 rule
+                                  sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.SetExposed(true, OrderConsumerState.currentTurn, Some(nextRegion), system.ignoreRef)
+                                  val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerSpotted", "fields": [
+                                    {"name": "regionId", "type": "string"},
+                                    {"name": "turn", "type": "int"},
+                                    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                                  ]}"""
+                                  val record = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                                  record.put("regionId", nextRegion)
+                                  record.put("turn", OrderConsumerState.currentTurn)
+                                  record.put("timestamp", System.currentTimeMillis())
+                                  EventProducer.publish("game.ring.spotted", "ring-bearer", record)
+                              }
                             }
                         }
 
@@ -257,15 +332,49 @@ object OrderConsumer {
                         // Destroy Ring checks
                         destroyOrders.foreach(processOrder(_, allUnits, sharding, system))
 
-                        // Step 9, 10, 11: Decrement Timers
+                        // Step 9: Detection
+                        if (OrderConsumerState.currentTurn > 3) {
+                            val rbStateCurrent = Await.result(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))(3.seconds), 3.seconds)
+                            
+                            val activeNazguls = unitStates.filter(u => allUnits(u.id).unitClass == "Nazgul" && u.status == "ACTIVE")
+                            val sauron = unitStates.find(u => u.id == "sauron" && u.status == "ACTIVE" && u.region == "mordor")
+                            val sauronBonus = if (sauron.isDefined) 1 else 0
+                            
+                            var exposed = false
+                            activeNazguls.foreach { n =>
+                                val baseRange = allUnits(n.id).detectionRange
+                                val effectiveRange = baseRange + sauronBonus
+                                if (rotr.models.GameMap.distance(n.region, rbStateCurrent.trueRegion) <= effectiveRange) {
+                                    exposed = true
+                                    system.log.info(s"Ring Bearer detected by Nazgul ${n.id} from ${n.region} (Range: $effectiveRange, Target: ${rbStateCurrent.trueRegion})")
+                                }
+                            }
+                            
+                            if (exposed && !rbStateCurrent.exposed) {
+                                sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.SetExposed(true, OrderConsumerState.currentTurn, Some(rbStateCurrent.trueRegion), system.ignoreRef)
+                                
+                                val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "RingBearerDetected", "fields": [
+                                  {"name": "regionId", "type": "string"},
+                                  {"name": "turn", "type": "int"},
+                                  {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                                ]}"""
+                                val record = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                                record.put("regionId", rbStateCurrent.trueRegion)
+                                record.put("turn", OrderConsumerState.currentTurn)
+                                record.put("timestamp", System.currentTimeMillis())
+                                EventProducer.publish("game.broadcast", "RingBearerDetected", record)
+                            }
+                        }
+
+                        // Step 10: Decrement Timers
                         allUnits.keys.foreach { unitId =>
                             sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.DecrementTimers(system.ignoreRef)
                         }
-                        val knownRegions = List("shire", "bree", "rivendell", "moria", "lothlorien", "rohan", "isengard", "gondor", "mordor", "mount-doom")
+                        val knownRegions = rotr.models.GameMap.paths.flatMap(p => List(p._1, p._2)).distinct
                         knownRegions.foreach { r =>
                             sharding.entityRefFor(rotr.actors.RegionActor.TypeKey, r) ! rotr.actors.RegionActor.DecrementFortify(system.ignoreRef)
                         }
-                        val knownPaths = List("shire-bree", "bree-rivendell", "rivendell-moria", "moria-lothlorien", "lothlorien-rohan", "rohan-isengard", "rohan-gondor", "gondor-mordor", "mordor-mount-doom")
+                        val knownPaths = rotr.models.GameMap.paths.map(p => s"${p._1}-to-${p._2}")
                         knownPaths.foreach { p =>
                             sharding.entityRefFor(PathActor.TypeKey, p) ! PathActor.DecrementTempTimer(blockerPresent = false, system.ignoreRef)
                         }
@@ -358,28 +467,58 @@ object OrderConsumer {
           }
 
       } else if (orderType == "MAIA_ABILITY") {
-          val pathId = payload.replace("\"", "")
-          if (unitConf.maia) {
-              if (unitConf.side == rotr.models.FreePeoples) {
-                  sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.MaiaAbilityGandalf(system.ignoreRef)
-              } else if (unitConf.side == rotr.models.Shadow) {
-                  if (OrderConsumerState.isengardDestroyed) {
-                      system.log.info("Saruman Maia Ability failed: Isengard has been destroyed!")
-                  } else {
-                      sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.MaiaAbilitySaruman(system.ignoreRef)
-                  }
-              }
-          }
+            val pathId = payload.replace("\"", "")
+            if (unitConf.maia) {
+                import akka.util.Timeout
+                import scala.concurrent.duration._
+                import akka.actor.typed.scaladsl.AskPattern._
+                implicit val timeout: Timeout = 3.seconds
+                import scala.concurrent.Await
+                
+                val unitState = Await.result(sharding.entityRefFor(UnitActor.TypeKey, unitId).ask(ref => UnitActor.GetState(ref)), 3.seconds)
+                
+                if (unitState.cooldown > 0) {
+                    system.log.info(s"Maia Ability failed: $unitId is on cooldown.")
+                } else if (!pathId.contains(unitState.region)) {
+                    system.log.info(s"Maia Ability failed: $unitId must be at an endpoint.")
+                } else {
+                    unitConf.id match {
+                        case "gandalf" =>
+                            val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbilityGandalf(ref)), 3.seconds)
+                            reply match {
+                                case PathActor.Accepted(_) =>
+                                    sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(3, system.ignoreRef)
+                                case _ =>
+                            }
+                        case "saruman" =>
+                            if (OrderConsumerState.isengardDestroyed) {
+                                system.log.info("Saruman Maia Ability failed: Isengard has been destroyed!")
+                            } else if (!unitConf.maiaAbilityPaths.contains(pathId)) {
+                                system.log.info(s"Saruman Maia Ability failed: $pathId not in maiaAbilityPaths.")
+                            } else {
+                                val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbilitySaruman(ref)), 3.seconds)
+                                reply match {
+                                    case PathActor.Accepted(_) =>
+                                        sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(2, system.ignoreRef)
+                                    case _ =>
+                                }
+                            }
+                        case _ =>
+                    }
+                }
+            }
       } else if (orderType == "BLOCK_PATH") {
-          val pathId = payload.replace("\"", "")
-          if (isNazgul && OrderConsumerState.guardLocation != "" && pathId.contains(OrderConsumerState.guardLocation)) {
-              system.log.info(s"Nazgul block failed: FellowshipGuard is present at ${OrderConsumerState.guardLocation}")
-          } else {
-              if (isNazgul) {
-                  OrderConsumerState.nazgulBlockedPaths += (unitId -> pathId)
-              }
-              sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.BlockPath(system.ignoreRef)
-          }
+            val pathId = payload.replace("\"", "")
+            val pathEndpoints = pathId.split("-to-").toSet
+            val guardPresent = OrderConsumerState.guardLocations.values.exists(pathEndpoints.contains)
+            if (isNazgul && guardPresent) {
+                system.log.info(s"Nazgul block failed: FellowshipGuard is present at one of the endpoints of $pathId")
+            } else {
+                if (isNazgul) {
+                    OrderConsumerState.nazgulBlockedPaths += (unitId -> pathId)
+                }
+                sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.BlockPath(system.ignoreRef)
+            }
       } else if (orderType == "DESTROY_RING") {
           sharding.entityRefFor(WorldStateActor.TypeKey, "singleton") ! WorldStateActor.DestroyRing(system.ignoreRef)
       } else if (orderType == "PROCESS_TURN") {
@@ -392,7 +531,7 @@ object OrderConsumer {
 object OrderConsumerState {
   var bufferedOrders: scala.collection.mutable.ListBuffer[rotr.models.TurnOrder] = scala.collection.mutable.ListBuffer()
   var currentTurn: Int = 0
-  var guardLocation: String = ""
+  var guardLocations: scala.collection.mutable.Map[String, String] = scala.collection.mutable.Map()
   var isengardDestroyed: Boolean = false
   var nazgulBlockedPaths: scala.collection.mutable.Map[String, String] = scala.collection.mutable.Map()
   var endedPlayers: scala.collection.mutable.Set[String] = scala.collection.mutable.Set()

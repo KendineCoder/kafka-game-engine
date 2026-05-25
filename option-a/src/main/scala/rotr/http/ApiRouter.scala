@@ -31,6 +31,13 @@ object ApiRouter {
 
   var submittedOrdersByTurn = scala.collection.mutable.Map[Int, scala.collection.mutable.Set[String]]()
 
+
+  def normalizePathId(pid: String): String = {
+    rotr.models.GameMap.paths.find(pt => s"${pt._1}-to-${pt._2}" == pid || s"${pt._2}-to-${pt._1}" == pid)
+      .map(pt => s"${pt._1}-to-${pt._2}")
+      .getOrElse(pid)
+  }
+
   def routes(schemaRegistryUrl: String, bootstrapServers: String, allUnits: Map[String, rotr.models.UnitConfig])(implicit system: ActorSystem[_]): Route = {
     import akka.http.scaladsl.marshalling.sse.EventStreamMarshalling._
     
@@ -79,35 +86,126 @@ object ApiRouter {
 
           if (req.turn != currentTurn && req.orderType != "END_TURN") {
               complete(akka.http.scaladsl.model.HttpResponse(400, entity = "WRONG_TURN"))
-          } else {
+          } else if (req.orderType != "END_TURN") {
               val ordersThisTurn = submittedOrdersByTurn.getOrElseUpdate(currentTurn, scala.collection.mutable.Set[String]())
+              val unitConfOpt = allUnits.get(req.unitId)
+              val expectedSide = if (req.playerId == "player1") rotr.models.FreePeoples else rotr.models.Shadow
               
-              if (req.orderType != "END_TURN" && ordersThisTurn.contains(req.unitId)) {
+              if (ordersThisTurn.contains(req.unitId)) {
                   complete(akka.http.scaladsl.model.HttpResponse(400, entity = "DUPLICATE_UNIT_ORDER"))
+              } else if (req.unitId != "ring-bearer" && (unitConfOpt.isEmpty || unitConfOpt.get.side != expectedSide)) {
+                  complete(akka.http.scaladsl.model.HttpResponse(400, entity = "NOT_YOUR_UNIT"))
+              } else if (req.unitId == "ring-bearer" && req.playerId != "player1") {
+                  complete(akka.http.scaladsl.model.HttpResponse(400, entity = "NOT_YOUR_UNIT"))
               } else {
-                  if (req.orderType != "END_TURN") {
+                  val unitStateOpt = if (req.unitId == "ring-bearer") None else Some(Await.result(sharding.entityRefFor(rotr.actors.UnitActor.TypeKey, req.unitId).ask[rotr.actors.UnitActor.UnitStateResponse](ref => rotr.actors.UnitActor.GetState(ref))(3.seconds), 3.seconds))
+                  
+                  var errorOpt: Option[String] = None
+                  var payloadToSave: String = req.payload
+                  import spray.json._
+                  val payloadStr = req.payload
+                  
+                  try {
+                      req.orderType match {
+                          case "ASSIGN_ROUTE" =>
+                              val pathIds = try {
+                                  payloadStr.parseJson.convertTo[List[String]]
+                              } catch {
+                                  case _: Throwable => payloadStr.parseJson.asJsObject.fields("pathIds").convertTo[List[String]]
+                              }
+                              if (!pathIds.forall(pid => rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pid || s"${pt._2}-to-${pt._1}" == pid))) {
+                                  errorOpt = Some("INVALID_PATH")
+                              } else {
+                                  val normalized = pathIds.map(normalizePathId)
+                                  payloadToSave = spray.json.JsArray(normalized.map(spray.json.JsString(_)).toVector).compactPrint
+                              }
+                          case "REDIRECT_UNIT" =>
+                              val pathIds = try {
+                                  payloadStr.parseJson.convertTo[List[String]]
+                              } catch {
+                                  case _: Throwable => payloadStr.parseJson.asJsObject.fields("newPathIds").convertTo[List[String]]
+                              }
+                              if (!pathIds.forall(pid => rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pid || s"${pt._2}-to-${pt._1}" == pid))) {
+                                  errorOpt = Some("INVALID_PATH")
+                              } else {
+                                  val normalized = pathIds.map(normalizePathId)
+                                  payloadToSave = spray.json.JsArray(normalized.map(spray.json.JsString(_)).toVector).compactPrint
+                              }
+                          case "BLOCK_PATH" | "SEARCH_PATH" =>
+                              val pathId = payloadStr.replace("\"", "")
+                              if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
+                                  errorOpt = Some("INVALID_PATH")
+                              } else if (!pathId.contains(unitStateOpt.get.region)) {
+                                  errorOpt = Some("UNIT_NOT_ADJACENT")
+                              }
+                          case "MAIA_ABILITY" =>
+                              val pathId = payloadStr.replace("\"", "")
+                              if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
+                                  errorOpt = Some("INVALID_PATH")
+                              } else if (unitStateOpt.get.cooldown > 0) {
+                                  errorOpt = Some("ABILITY_ON_COOLDOWN")
+                              } else if (!pathId.contains(unitStateOpt.get.region)) {
+                                  errorOpt = Some("UNIT_NOT_ADJACENT")
+                              } else if (unitConfOpt.get.id == "saruman" && rotr.kafka.OrderConsumerState.isengardDestroyed) {
+                                  errorOpt = Some("MAIA_DISABLED")
+                              }
+                          case "ATTACK_REGION" =>
+                              val targetRegion = payloadStr.replace("\"", "")
+                              val currentRegion = unitStateOpt.get.region
+                              val adjacent = rotr.models.GameMap.adjacencyList.getOrElse(currentRegion, List.empty).contains(targetRegion)
+                              if (!adjacent) {
+                                  errorOpt = Some("UNIT_NOT_ADJACENT")
+                              }
+                          case "DESTROY_RING" =>
+                              val rbState = Await.result(sharding.entityRefFor(rotr.actors.RingBearerActor.TypeKey, "singleton").ask[rotr.actors.RingBearerActor.RingBearerState](ref => rotr.actors.RingBearerActor.GetState(ref))(3.seconds), 3.seconds)
+                              if (rbState.trueRegion != "mount-doom") {
+                                  errorOpt = Some("DESTROY_CONDITION_NOT_MET")
+                              }
+                          case _ =>
+                      }
+                  } catch { case _: Throwable => errorOpt = Some("INVALID_TARGET") }
+                  
+                  if (errorOpt.isDefined) {
+                      complete(akka.http.scaladsl.model.HttpResponse(400, entity = errorOpt.get))
+                  } else {
                       ordersThisTurn += req.unitId
+                      val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
+                        {"name": "playerId", "type": "string"},
+                        {"name": "unitId", "type": "string"},
+                        {"name": "orderType", "type": "string"},
+                        {"name": "payload", "type": "bytes"},
+                        {"name": "turn", "type": "int"},
+                        {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+                      ]}"""
+                      val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+                      record.put("playerId", req.playerId)
+                      record.put("unitId", req.unitId)
+                      record.put("orderType", req.orderType)
+                      record.put("payload", java.nio.ByteBuffer.wrap(payloadToSave.getBytes("UTF-8")))
+                      record.put("turn", req.turn)
+                      record.put("timestamp", System.currentTimeMillis())
+                      EventProducer.publish("game.orders.validated", req.playerId, record)
+                      complete("202 Accepted")
                   }
-                  // Publish to game.orders.raw using EventProducer
-                  val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
-                    {"name": "playerId", "type": "string"},
-                    {"name": "unitId", "type": "string"},
-                    {"name": "orderType", "type": "string"},
-                    {"name": "payload", "type": "bytes"},
-                    {"name": "turn", "type": "int"},
-                    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
-                  ]}"""
-                  val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
-                  record.put("playerId", req.playerId)
-                  record.put("unitId", req.unitId)
-                  record.put("orderType", req.orderType)
-                  record.put("payload", java.nio.ByteBuffer.wrap(req.payload.getBytes("UTF-8")))
-                  record.put("turn", req.turn)
-                  record.put("timestamp", System.currentTimeMillis())
-                  val key = if (req.orderType == "END_TURN") "SYSTEM_TURN_SYNC" else req.playerId
-                  EventProducer.publish("game.orders.validated", key, record)
-                  complete("202 Accepted")
               }
+          } else {
+              val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "OrderSubmitted", "fields": [
+                {"name": "playerId", "type": "string"},
+                {"name": "unitId", "type": "string"},
+                {"name": "orderType", "type": "string"},
+                {"name": "payload", "type": "bytes"},
+                {"name": "turn", "type": "int"},
+                {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+              ]}"""
+              val record = new GenericData.Record(new org.apache.avro.Schema.Parser().parse(schemaStr))
+              record.put("playerId", req.playerId)
+              record.put("unitId", req.unitId)
+              record.put("orderType", req.orderType)
+              record.put("payload", java.nio.ByteBuffer.wrap(req.payload.getBytes("UTF-8")))
+              record.put("turn", req.turn)
+              record.put("timestamp", System.currentTimeMillis())
+              EventProducer.publish("game.orders.validated", "SYSTEM_TURN_SYNC", record)
+              complete("202 Accepted")
           }
         }
       }

@@ -243,7 +243,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const orderType = document.getElementById('order-type').value;
         let payload = document.getElementById('payload-input').value;
         if (orderType === 'ASSIGN_ROUTE' || orderType === 'REDIRECT_UNIT') {
-            payload = document.getElementById('payload-text-input').value;
+            const src = document.getElementById('route-source').value;
+            const tgt = document.getElementById('route-target').value;
+            payload = `["${src}-to-${tgt}"]`;
         }
 
         const playerId = side === 'FREE_PEOPLES' ? 'player1' : 'player2';
@@ -296,7 +298,7 @@ document.addEventListener('DOMContentLoaded', () => {
             })
             .then(res => {
                 if (res.ok) {
-                    logEvent('System', 'End Turn submitted. Waiting for turn processing...');
+                    logEvent('System', 'End Turn submitted. Switch to the other side and click End Turn to advance the round!');
                 } else {
                     logEvent('Error', 'Failed to end turn');
                 }
@@ -410,15 +412,33 @@ document.addEventListener('DOMContentLoaded', () => {
         "osgiliath", "minas-morgul", "cirith-ungol", "mordor", "mount-doom"
     ];
     
-    const paths = [
-        "shire-to-bree", "bree-to-weathertop", "weathertop-to-rivendell", 
-        "rivendell-to-moria", "moria-to-lothlorien", "lothlorien-to-fords-of-isen", 
-        "fords-of-isen-to-edoras", "edoras-to-helms-deep", "helms-deep-to-minas-tirith", 
-        "minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul", "minas-morgul-to-mount-doom", 
-        "fords-of-isen-to-isengard", "osgiliath-to-barad-dur"
+        const paths = [
+        "the-shire-to-bree", "bree-to-weathertop", "bree-to-rivendell", "bree-to-tharbad",
+        "the-shire-to-tharbad", "weathertop-to-rivendell", "rivendell-to-moria", "rivendell-to-lothlorien",
+        "moria-to-lothlorien", "lothlorien-to-emyn-muil", "lothlorien-to-rohan-plains", "rohan-plains-to-fangorn",
+        "rohan-plains-to-edoras", "rohan-plains-to-minas-tirith", "fangorn-to-isengard", "isengard-to-rohan-plains",
+        "tharbad-to-fords-of-isen", "fords-of-isen-to-isengard", "fords-of-isen-to-helms-deep", "fords-of-isen-to-edoras",
+        "edoras-to-helms-deep", "helms-deep-to-isengard", "edoras-to-minas-tirith", "emyn-muil-to-dead-marshes",
+        "emyn-muil-to-ithilien", "dead-marshes-to-ithilien", "dead-marshes-to-mordor", "ithilien-to-minas-tirith",
+        "ithilien-to-osgiliath", "ithilien-to-cirith-ungol", "minas-tirith-to-osgiliath", "osgiliath-to-minas-morgul",
+        "minas-morgul-to-cirith-ungol", "minas-morgul-to-mordor", "cirith-ungol-to-mordor", "cirith-ungol-to-mount-doom",
+        "mordor-to-mount-doom"
     ];
 
-    const textInput = document.getElementById('payload-text-input');
+    const routeContainer = document.getElementById('route-select-container');
+    const sourceSelect = document.getElementById('route-source');
+    const targetSelect = document.getElementById('route-target');
+    
+    // Populate source and target
+    regions.forEach(r => {
+        let optS = document.createElement('option');
+        optS.value = r; optS.text = r;
+        sourceSelect.appendChild(optS);
+        
+        let optT = document.createElement('option');
+        optT.value = r; optT.text = r;
+        targetSelect.appendChild(optT);
+    });
     
     orderTypeSelect.addEventListener('change', (e) => {
         const type = e.target.value;
@@ -426,10 +446,10 @@ document.addEventListener('DOMContentLoaded', () => {
         
         if (type === 'ASSIGN_ROUTE' || type === 'REDIRECT_UNIT') {
             payloadSelect.style.display = 'none';
-            textInput.style.display = 'block';
+            if (routeContainer) routeContainer.style.display = 'flex';
         } else {
             payloadSelect.style.display = 'block';
-            textInput.style.display = 'none';
+            if (routeContainer) routeContainer.style.display = 'none';
             if (type === 'MAIA_ABILITY' || type === 'BLOCK_PATH' || type === 'SEARCH_PATH') {
                 paths.forEach(p => {
                     let opt = document.createElement('option');

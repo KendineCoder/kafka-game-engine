@@ -51,7 +51,7 @@ object Main {
 
       // Initialize RingBearerActor
       sharding.init(Entity(RingBearerActor.TypeKey) { _ =>
-        RingBearerActor("shire")
+        RingBearerActor("the-shire")
       })
 
       // Initialize WorldStateActor
