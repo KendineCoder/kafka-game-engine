@@ -256,6 +256,7 @@ object ApiRouter {
         get {
           implicit val timeout: Timeout = 3.seconds
           import system.executionContext
+          import akka.actor.typed.scaladsl.AskPattern._
           val analysisProxy = akka.cluster.typed.ClusterSingleton(system).init(
               akka.cluster.typed.SingletonActor(rotr.actors.AnalysisActor(), "AnalysisActor")
           )
@@ -272,6 +273,7 @@ object ApiRouter {
         get {
           implicit val timeout: Timeout = 3.seconds
           import system.executionContext
+          import akka.actor.typed.scaladsl.AskPattern._
           val analysisProxy = akka.cluster.typed.ClusterSingleton(system).init(
               akka.cluster.typed.SingletonActor(rotr.actors.AnalysisActor(), "AnalysisActor")
           )

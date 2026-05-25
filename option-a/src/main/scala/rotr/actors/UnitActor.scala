@@ -80,7 +80,7 @@ object UnitActor {
       )
     ).onFailure[Exception](
       SupervisorStrategy.restartWithBackoff(minBackoff = 200.millis, maxBackoff = 30.seconds, randomFactor = 0.2)
-        .withMaxRestarts(5, 60.seconds)
+        .withMaxRestarts(5)
     )
   }
 
