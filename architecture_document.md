@@ -192,3 +192,14 @@ The most difficult hurdle was managing the strictly phased logic of a turn-based
 
 **What would I design differently:**
 If I were to redesign the system from scratch, I would change the granularity of the actors. Currently, every single path, region, and unit is its own isolated actor. This extreme decentralization meant that calculating simple, systemic metrics—like whether a Nazgul is adjacent to the Ring Bearer—required broadcasting queries to dozens of actors and aggregating their responses asynchronously. In a future iteration, I would aggregate the state into a centralized `GameMapActor` or `TurnManagerActor` that holds the entire board's state in memory. This "Macro-Actor" approach would drastically simplify pathfinding, combat resolution, and surveillance calculations, since all required data would be instantly accessible in a single thread's memory, completely eliminating the network overhead and synchronization headaches of micro-actors. I would also move away from relying on LevelDB for rapid prototyping, as wiping and managing local journal files during iterative testing slowed down the development loop compared to a standard relational database or an in-memory datastore like Redis.
+
+## Analysis Architecture (Option A)
+
+The game engine requires continuous risk and interception analysis for the UI. In our Option A (Akka) architecture, this is implemented as a **Dedicated AnalysisActor** deployed as a **Cluster Singleton**.
+
+### Justification
+1. **Decoupling from Core Loop**: By moving analysis to a dedicated actor instead of WorldStateActor, we ensure the heavy graph traversals (e.g. evaluating 4 long routes for risk and running BFS for 3 Nazguls against all routes) do not block or slow down the strict 13-step turn progression within WorldStateActor.
+2. **Cluster Sharding Synergy**: The AnalysisActor takes advantage of Akka Cluster Sharding to scatter-gather (Ask pattern) the real-time state of all RegionActors, PathActors, and UnitActors seamlessly across the 3-node cluster.
+3. **Eventual Consistency & Responsiveness**: The HTTP Layer (ApiRouter) queries the singleton AnalysisActor directly when a browser invokes GET /analysis/routes or GET /analysis/intercept. This fan-out computation returns immediately to the client without waiting for the next turn snapshot, keeping the UI perfectly responsive.
+
+Both endpoints successfully execute the mathematically required formulas (e.g. Risk score multiplier logic, and Nazgul interception probability windows) on-the-fly and map cleanly to the UI expectations.

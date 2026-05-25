@@ -16,10 +16,10 @@ object AnalysisActor {
   case class GetInterception(replyTo: ActorRef[InterceptResponse]) extends Command
 
   case class RouteRiskResponse(routes: List[RouteRisk])
-  case class RouteRisk(name: String, riskScore: Int, pathIds: List[String])
+  case class RouteRisk(name: String, riskScore: Int, pathIds: List[String], blockedPaths: Int, nazgulProximity: Int)
 
-  case class InterceptResponse(plans: List[InterceptPlan])
-  case class InterceptPlan(nazgulId: String, routeName: String, interceptScore: Double)
+  case class InterceptResponse(intercepts: List[InterceptPlan])
+  case class InterceptPlan(nazgul: String, route: String, interceptWindow: Double, score: Double)
 
   def apply(): Behavior[Command] = Behaviors.setup { ctx =>
     implicit val ec = ctx.executionContext
@@ -81,6 +81,7 @@ object AnalysisActor {
         var blockedCount = 0
         var threatenedCount = 0
         
+        var localNazgulProximityCount = 0
         routePathIds.foreach { pId =>
           val pState = pathMap.get(pId)
           pState.foreach { ps =>
@@ -94,14 +95,17 @@ object AnalysisActor {
           val rState = regionMap.get(dest)
           rState.foreach { rs =>
             risk += rs.threatLevel
-            if (nazgulRegions.contains(dest)) risk += 2
+            if (nazgulRegions.contains(dest)) {
+              risk += 2
+              localNazgulProximityCount += 1
+            }
           }
         }
         
         risk += blockedCount * 5
         risk += threatenedCount * 2
         
-        RouteRisk(name, risk, routePathIds)
+        RouteRisk(name, risk, routePathIds, blockedCount, localNazgulProximityCount)
       }.sortBy(_.riskScore)
     }
   }
@@ -164,9 +168,9 @@ object AnalysisActor {
           val interceptWindow = rbTurnsToReach - turnsToIntercept
           val score = if (interceptWindow >= 0) 1.0 - (turnsToIntercept / routeLength) else 0.0
           
-          InterceptPlan(nId, routeName, score)
+          InterceptPlan(nId, routeName, interceptWindow, score)
         }
-      }.sortBy(-_.interceptScore)
+      }.sortBy(-_.score)
     }
   }
 }
