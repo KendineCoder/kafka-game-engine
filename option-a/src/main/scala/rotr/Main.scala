@@ -82,10 +82,20 @@ object Main {
       val t1Props = new java.util.Properties()
       t1Props.put(org.apache.kafka.streams.StreamsConfig.APPLICATION_ID_CONFIG, "topology-1-app")
       t1Props.put(org.apache.kafka.streams.StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
-      
+      t1Props.put(org.apache.kafka.streams.StreamsConfig.DEFAULT_DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG,
+        classOf[org.apache.kafka.streams.errors.LogAndContinueExceptionHandler])
+      t1Props.put(org.apache.kafka.clients.producer.ProducerConfig.RETRIES_CONFIG, "10")
+      t1Props.put(org.apache.kafka.clients.producer.ProducerConfig.RETRY_BACKOFF_MS_CONFIG, "1000")
+      t1Props.put(org.apache.kafka.clients.consumer.ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, "300000")
+
       val t2Props = new java.util.Properties()
       t2Props.put(org.apache.kafka.streams.StreamsConfig.APPLICATION_ID_CONFIG, "topology-2-app")
       t2Props.put(org.apache.kafka.streams.StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
+      t2Props.put(org.apache.kafka.streams.StreamsConfig.DEFAULT_DESERIALIZATION_EXCEPTION_HANDLER_CLASS_CONFIG,
+        classOf[org.apache.kafka.streams.errors.LogAndContinueExceptionHandler])
+      t2Props.put(org.apache.kafka.clients.producer.ProducerConfig.RETRIES_CONFIG, "10")
+      t2Props.put(org.apache.kafka.clients.producer.ProducerConfig.RETRY_BACKOFF_MS_CONFIG, "1000")
+      t2Props.put(org.apache.kafka.clients.consumer.ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, "300000")
 
       val streams1 = new KafkaStreams(Topology1.build(schemaRegistryUrl).build(), t1Props)
       streams1.start()

@@ -53,6 +53,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function handleEvent(event) {
+        if (!event || !event.type || event.type === 'noop' || event.type === 'undefined') {
+            return;
+        }
+
         if (event.turn) {
             currentTurn = event.turn;
             turnDisplay.innerText = currentTurn;
@@ -108,6 +112,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (document.getElementById('unit-select').value === event.unitId) {
                     updateSelectedUnitLocation();
                 }
+                break;
+            case 'PathStatusChanged':
+                logEvent('System', `Path ${event.pathId || event.path} status updated: ${event.status || event.newStatus}`);
+                break;
+            case 'PathCorrupted':
+                logEvent('Alert', `⚠️ Path ${event.pathId || event.path} was PERMANENTLY CORRUPTED by Saruman!`);
+                break;
+            case 'RouteBlocked':
+                logEvent('System', `🚫 Unit ${event.unitId} route blocked at path ${event.pathId || event.path}!`);
+                break;
+            case 'RouteCompromised':
+                logEvent('Alert', `⚠️ Unit ${event.unitId} route compromised on path ${event.pathId || event.path}!`);
+                break;
+            case 'RouteComplete':
+                logEvent('System', `🎉 Unit ${event.unitId} has completed its route!`);
                 break;
             default:
                 logEvent('Event', event.type);
