@@ -68,44 +68,49 @@
   <g id="map-content" transform="translate(0, 50)">
 
     <g stroke-linecap="round" stroke-linejoin="round">
-      <line x1="100" y1="250" x2="250" y2="250" stroke="#888" stroke-width="3" />
-      <line x1="250" y1="250" x2="400" y2="150" stroke="#888" stroke-width="3" />
-      <line x1="250" y1="250" x2="550" y2="150" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="400" y1="150" x2="550" y2="150" stroke="#888" stroke-width="3" />
-      <line x1="550" y1="150" x2="600" y2="300" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="550" y1="150" x2="700" y2="300" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="600" y1="300" x2="700" y2="300" stroke="#888" stroke-width="3" />
-      <line x1="700" y1="300" x2="850" y2="350" stroke="#888" stroke-width="3" />
-      <line x1="700" y1="300" x2="650" y2="500" stroke="#888" stroke-width="3" />
-      <line x1="650" y1="500" x2="500" y2="450" stroke="#888" stroke-width="3" />
-      <line x1="650" y1="500" x2="650" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="650" y1="500" x2="850" y2="650" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="500" y1="450" x2="350" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="350" y1="650" x2="650" y2="500" stroke="#888" stroke-width="3" />
-      <line x1="650" y1="650" x2="500" y2="700" stroke="#888" stroke-width="3" />
-      <line x1="500" y1="700" x2="350" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="850" y1="350" x2="1000" y2="250" stroke="#888" stroke-width="3" />
-      <line x1="850" y1="350" x2="1000" y2="450" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="1000" y1="250" x2="1000" y2="450" stroke="#888" stroke-width="3" />
-      <line x1="1000" y1="250" x2="1150" y2="250" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="1000" y1="450" x2="850" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="1000" y1="450" x2="1000" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="1000" y1="450" x2="1150" y2="450" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="850" y1="650" x2="1000" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="1000" y1="650" x2="1150" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="1150" y1="650" x2="1150" y2="450" stroke="#888" stroke-width="3" />
-      <line x1="1150" y1="650" x2="1150" y2="250" stroke="#888" stroke-width="3" />
-      <line x1="1150" y1="450" x2="1150" y2="250" stroke="#888" stroke-width="3" />
-      <line x1="1150" y1="450" x2="1300" y2="350" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="1150" y1="250" x2="1300" y2="350" stroke="#888" stroke-width="3" />
-      <line x1="100" y1="250" x2="250" y2="400" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="250" y1="250" x2="250" y2="400" stroke="#888" stroke-width="3" />
-      <line x1="250" y1="400" x2="350" y2="550" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
-      <line x1="350" y1="550" x2="350" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="350" y1="550" x2="500" y2="700" stroke="#888" stroke-width="3" />
-      <line x1="350" y1="550" x2="650" y2="650" stroke="#888" stroke-width="3" />
-      <line x1="650" y1="650" x2="850" y2="650" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <!-- Northern routes -->
+      <line id="path-shire-to-bree" x1="100" y1="250" x2="250" y2="250" stroke="#888" stroke-width="3" />
+      <line id="path-bree-to-weathertop" x1="250" y1="250" x2="400" y2="150" stroke="#888" stroke-width="3" />
+      <line id="path-bree-to-rivendell" x1="250" y1="250" x2="550" y2="150" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-weathertop-to-rivendell" x1="400" y1="150" x2="550" y2="150" stroke="#888" stroke-width="3" />
+      <line id="path-rivendell-to-moria" x1="550" y1="150" x2="600" y2="300" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-rivendell-to-lothlorien" x1="550" y1="150" x2="700" y2="300" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-moria-to-lothlorien" x1="600" y1="300" x2="700" y2="300" stroke="#888" stroke-width="3" />
+      <!-- Middle region connections -->
+      <line id="path-lothlorien-to-emyn-muil" x1="700" y1="300" x2="850" y2="350" stroke="#888" stroke-width="3" />
+      <line id="path-lothlorien-to-rohan-plains" x1="700" y1="300" x2="650" y2="500" stroke="#888" stroke-width="3" />
+      <line id="path-rohan-plains-to-fangorn" x1="650" y1="500" x2="500" y2="450" stroke="#888" stroke-width="3" />
+      <line id="path-rohan-plains-to-edoras" x1="650" y1="500" x2="650" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-rohan-plains-to-minas-tirith" x1="650" y1="500" x2="850" y2="650" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-fangorn-to-isengard" x1="500" y1="450" x2="350" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-isengard-to-rohan-plains" x1="350" y1="650" x2="650" y2="500" stroke="#888" stroke-width="3" />
+      <line id="path-edoras-to-helms-deep" x1="650" y1="650" x2="500" y2="700" stroke="#888" stroke-width="3" />
+      <line id="path-helms-deep-to-isengard" x1="500" y1="700" x2="350" y2="650" stroke="#888" stroke-width="3" />
+      <!-- Eastern / southern routes -->
+      <line id="path-emyn-muil-to-dead-marshes" x1="850" y1="350" x2="1000" y2="450" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-emyn-muil-to-ithilien" x1="850" y1="350" x2="1000" y2="250" stroke="#888" stroke-width="3" />
+      <line id="path-dead-marshes-to-ithilien" x1="1000" y1="250" x2="1000" y2="450" stroke="#888" stroke-width="3" />
+      <line id="path-dead-marshes-to-mordor" x1="1000" y1="250" x2="1150" y2="250" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-ithilien-to-minas-tirith" x1="1000" y1="450" x2="850" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-ithilien-to-osgiliath" x1="1000" y1="450" x2="1000" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-ithilien-to-cirith-ungol" x1="1000" y1="450" x2="1150" y2="450" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-minas-tirith-to-osgiliath" x1="850" y1="650" x2="1000" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-osgiliath-to-minas-morgul" x1="1000" y1="650" x2="1150" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-minas-morgul-to-cirith-ungol" x1="1150" y1="650" x2="1150" y2="450" stroke="#888" stroke-width="3" />
+      <line id="path-minas-morgul-to-mordor" x1="1150" y1="650" x2="1150" y2="250" stroke="#888" stroke-width="3" />
+      <line id="path-cirith-ungol-to-mordor" x1="1150" y1="450" x2="1150" y2="250" stroke="#888" stroke-width="3" />
+      <line id="path-cirith-ungol-to-mount-doom" x1="1150" y1="450" x2="1300" y2="350" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-mordor-to-mount-doom" x1="1150" y1="250" x2="1300" y2="350" stroke="#888" stroke-width="3" />
+      <!-- Southern corridor (Route 4) -->
+      <line id="path-shire-to-tharbad" x1="100" y1="250" x2="250" y2="400" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-bree-to-tharbad" x1="250" y1="250" x2="250" y2="400" stroke="#888" stroke-width="3" />
+      <line id="path-tharbad-to-fords-of-isen" x1="250" y1="400" x2="350" y2="550" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
+      <line id="path-fords-of-isen-to-isengard" x1="350" y1="550" x2="350" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-fords-of-isen-to-helms-deep" x1="350" y1="550" x2="500" y2="700" stroke="#888" stroke-width="3" />
+      <line id="path-fords-of-isen-to-edoras" x1="350" y1="550" x2="650" y2="650" stroke="#888" stroke-width="3" />
+      <line id="path-edoras-to-minas-tirith" x1="650" y1="650" x2="850" y2="650" stroke="#555" stroke-width="4" stroke-dasharray="8,8" />
     </g>
+
 
     <g id="nodes">
 

@@ -68,6 +68,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (event.data && event.data.ringBearer && event.data.ringBearer.trueRegion) {
                     moveUnitIconOnMap('ring-bearer', event.data.ringBearer.trueRegion);
                 }
+                // Restore path colors from snapshot
+                if (event.data && event.data.paths) {
+                    Object.entries(event.data.paths).forEach(([pid, pstate]) => {
+                        const status = (pstate && (pstate.status || pstate.pathStatus)) || 'OPEN';
+                        updatePathLineColor(pid, status);
+                    });
+                }
                 break;
             case 'RegionCaptured':
                 logEvent('Combat', `Region ${event.region} was captured!`);
@@ -114,13 +121,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 break;
             case 'PathStatusChanged':
-                logEvent('System', `Path ${event.pathId || event.path} status updated: ${event.status || event.newStatus}`);
+                const changedPathId = event.pathId || event.path;
+                const changedStatus = event.status || event.newStatus;
+                logEvent('System', `Path ${changedPathId} status → ${changedStatus}`);
+                updatePathLineColor(changedPathId, changedStatus);
                 break;
             case 'PathCorrupted':
-                logEvent('Alert', `⚠️ Path ${event.pathId || event.path} was PERMANENTLY CORRUPTED by Saruman!`);
+                const corruptedPathId = event.pathId || event.path;
+                logEvent('Alert', `⚠️ Path ${corruptedPathId} was PERMANENTLY CORRUPTED by Saruman!`);
+                updatePathLineColor(corruptedPathId, 'CORRUPTED');
                 break;
             case 'RouteBlocked':
                 logEvent('System', `🚫 Unit ${event.unitId} route blocked at path ${event.pathId || event.path}!`);
+                updatePathLineColor(event.pathId || event.path, 'BLOCKED');
                 break;
             case 'RouteCompromised':
                 logEvent('Alert', `⚠️ Unit ${event.unitId} route compromised on path ${event.pathId || event.path}!`);
@@ -352,7 +365,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     logEvent('System', 'Order buffered. Waiting for END_TURN to resolve battle.');
                 }
             } else {
-                logEvent('Error', `Order failed with status ${res.status}`);
+                res.text().then(body => {
+                    logEvent('Error', `Order rejected [${res.status}]: ${body || 'unknown error'}`);
+                });
             }
         })
         .catch(err => logEvent('Error', 'Failed to submit order'));
@@ -532,12 +547,36 @@ document.addEventListener('DOMContentLoaded', () => {
             payloadSelect.style.display = 'block';
             if (routeContainer) routeContainer.style.display = 'none';
             if (type === 'MAIA_ABILITY' || type === 'BLOCK_PATH' || type === 'SEARCH_PATH') {
-                paths.forEach(p => {
-                    let opt = document.createElement('option');
-                    opt.value = p; 
-                    opt.text = "Path: " + p;
-                    payloadSelect.appendChild(opt);
-                });
+                // Fetch unit's current region and show only adjacent paths
+                const unitId = unitSelectDropdown.value;
+                payloadSelect.innerHTML = '<option value="">⏳ Loading adjacent paths...</option>';
+                fetch(`http://localhost:8080/unit/state?unitId=${unitId}`)
+                    .then(r => r.json())
+                    .then(data => {
+                        payloadSelect.innerHTML = '';
+                        const adjacentPaths = (data.adjacentPaths && data.adjacentPaths.length > 0)
+                            ? data.adjacentPaths
+                            : paths; // fallback to all paths if no data
+                        adjacentPaths.forEach(p => {
+                            let opt = document.createElement('option');
+                            opt.value = p;
+                            opt.text = `Path: ${p}`;
+                            payloadSelect.appendChild(opt);
+                        });
+                        if (data.region) {
+                            payloadSelect.title = `Unit at: ${data.region} | Status: ${data.status}`;
+                        }
+                    })
+                    .catch(() => {
+                        // Fallback: show all paths
+                        payloadSelect.innerHTML = '';
+                        paths.forEach(p => {
+                            let opt = document.createElement('option');
+                            opt.value = p;
+                            opt.text = 'Path: ' + p;
+                            payloadSelect.appendChild(opt);
+                        });
+                    });
             } else if (type === 'DESTROY_RING') {
                 let opt = document.createElement('option');
                 opt.value = "";
@@ -557,6 +596,37 @@ document.addEventListener('DOMContentLoaded', () => {
     // Trigger initial updates
     unitSelectDropdown.dispatchEvent(new Event('change'));
     orderTypeSelect.dispatchEvent(new Event('change'));
+
+    // Path Status Color Updates
+    function updatePathLineColor(pathId, status) {
+        if (!pathId) return;
+        // Try both canonical and reversed path IDs
+        let lineEl = document.getElementById(`path-${pathId}`);
+        if (!lineEl) {
+            const parts = pathId.split('-to-');
+            if (parts.length === 2) {
+                lineEl = document.getElementById(`path-${parts[1]}-to-${parts[0]}`);
+            }
+        }
+        if (!lineEl) return;
+
+        const colorMap = {
+            'BLOCKED':          { stroke: '#e74c3c', width: '5', dash: 'none' },
+            'TEMPORARILY_OPEN': { stroke: '#3498db', width: '5', dash: '6,3' },
+            'THREATENED':       { stroke: '#f39c12', width: '4', dash: '4,4' },
+            'CORRUPTED':        { stroke: '#8e44ad', width: '5', dash: '4,2' },
+            'OPEN':             { stroke: '#888',    width: '3', dash: null  }
+        };
+
+        const style = colorMap[status] || colorMap['OPEN'];
+        lineEl.setAttribute('stroke', style.stroke);
+        lineEl.setAttribute('stroke-width', style.width);
+        if (style.dash && style.dash !== 'none') {
+            lineEl.setAttribute('stroke-dasharray', style.dash);
+        } else if (status === 'OPEN') {
+            lineEl.removeAttribute('stroke-dasharray');
+        }
+    }
 
     // Map UI - Drawing Units
     const unitPositions = {}; // Track dynamic unit locations

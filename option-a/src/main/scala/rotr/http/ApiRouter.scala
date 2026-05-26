@@ -136,20 +136,35 @@ object ApiRouter {
                               }
                           case "BLOCK_PATH" | "SEARCH_PATH" =>
                               val pathId = payloadStr.replace("\"", "")
+                              val pathParts = pathId.split("-to-", 2)
+                              val unitRegion = unitStateOpt.get.region
+                              val unitAtEndpoint = pathParts.length == 2 && (pathParts(0) == unitRegion || pathParts(1) == unitRegion)
+                              system.log.info(s"BLOCK_PATH/SEARCH_PATH validation: unitId=${req.unitId}, pathId=$pathId, unitRegion=$unitRegion, pathParts=${pathParts.mkString(",")}, unitAtEndpoint=$unitAtEndpoint")
                               if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
+                                  system.log.error(s"INVALID_PATH: pathId=$pathId not found in GameMap.paths")
                                   errorOpt = Some("INVALID_PATH")
-                              } else if (!pathId.contains(unitStateOpt.get.region)) {
+                              } else if (!unitAtEndpoint) {
+                                  system.log.error(s"UNIT_NOT_ADJACENT: unitRegion=$unitRegion not at endpoint of pathId=$pathId")
                                   errorOpt = Some("UNIT_NOT_ADJACENT")
                               }
                           case "MAIA_ABILITY" =>
                               val pathId = payloadStr.replace("\"", "")
+                              val maiaPathParts = pathId.split("-to-", 2)
+                              val maiaUnitRegion = unitStateOpt.get.region
+                              val maiaAtEndpoint = maiaPathParts.length == 2 && (maiaPathParts(0) == maiaUnitRegion || maiaPathParts(1) == maiaUnitRegion)
+                              val unitCooldown = unitStateOpt.get.cooldown
+                              system.log.info(s"MAIA_ABILITY validation: unitId=${req.unitId}, pathId=$pathId, maiaUnitRegion=$maiaUnitRegion, maiaAtEndpoint=$maiaAtEndpoint, cooldown=$unitCooldown, isengardDestroyed=${rotr.kafka.OrderConsumerState.isengardDestroyed}")
                               if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
+                                  system.log.error(s"INVALID_PATH: pathId=$pathId not found in GameMap.paths")
                                   errorOpt = Some("INVALID_PATH")
-                              } else if (unitStateOpt.get.cooldown > 0) {
+                              } else if (unitCooldown > 0) {
+                                  system.log.error(s"ABILITY_ON_COOLDOWN: unitId=${req.unitId} has cooldown=$unitCooldown")
                                   errorOpt = Some("ABILITY_ON_COOLDOWN")
-                              } else if (!pathId.contains(unitStateOpt.get.region)) {
+                              } else if (!maiaAtEndpoint) {
+                                  system.log.error(s"UNIT_NOT_ADJACENT: maiaUnitRegion=$maiaUnitRegion not at endpoint of pathId=$pathId")
                                   errorOpt = Some("UNIT_NOT_ADJACENT")
                               } else if (unitConfOpt.get.id == "saruman" && rotr.kafka.OrderConsumerState.isengardDestroyed) {
+                                  system.log.error(s"MAIA_DISABLED: Saruman ability disabled because Isengard is destroyed")
                                   errorOpt = Some("MAIA_DISABLED")
                               }
                           case "ATTACK_REGION" =>
@@ -251,6 +266,28 @@ object ApiRouter {
                 complete(baseOrders.toList.toJson.compactPrint)
             }
           }
+        }
+      }
+    } ~
+    path("unit" / "state") {
+      get {
+        parameters("unitId".as[String]) { unitId =>
+          val sharding = ClusterSharding(system)
+          implicit val timeout: Timeout = 3.seconds
+          import scala.concurrent.Await
+          val unitStateResp = Await.result(
+            sharding.entityRefFor(rotr.actors.UnitActor.TypeKey, unitId)
+              .ask[rotr.actors.UnitActor.UnitStateResponse](ref => rotr.actors.UnitActor.GetState(ref))(3.seconds),
+            3.seconds
+          )
+          val region = unitStateResp.region
+          val adjacentPaths = rotr.models.GameMap.paths.flatMap { case (a, b) =>
+            if (a == region) List(s"$a-to-$b")
+            else if (b == region) List(s"$a-to-$b")
+            else List.empty
+          }
+          import spray.json._
+          complete(s"""{"unitId":"$unitId","region":"$region","status":"${unitStateResp.status}","adjacentPaths":${adjacentPaths.toJson.compactPrint}}""")
         }
       }
     } ~
@@ -359,6 +396,14 @@ object ApiRouter {
                     } else {
                         jsonStr = s"""{"type":"RingBearerDetected", "regionId": "${record.get("regionId")}"}"""
                     }
+                } else if (msg.key() == "PathStatusChanged") {
+                    val pathId = record.get("pathId").toString
+                    val status = record.get("status").toString
+                    jsonStr = s"""{"type":"PathStatusChanged", "pathId": "$pathId", "status": "$status"}"""
+                } else if (msg.key() == "RouteBlocked") {
+                    val pathId = try { record.get("pathId").toString } catch { case _: Throwable => "" }
+                    val uId   = try { record.get("unitId").toString } catch { case _: Throwable => "" }
+                    jsonStr = s"""{"type":"RouteBlocked", "unitId": "$uId", "pathId": "$pathId"}"""
                 }
                 ServerSentEvent(jsonStr)
               }.keepAlive(1.second, () => ServerSentEvent.heartbeat)

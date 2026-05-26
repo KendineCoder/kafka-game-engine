@@ -194,7 +194,9 @@ object Topology1 {
             val targetPath = targetPathOpt.get
             val unitStateRec = unitStore.get(unitId)
             val unitRegion = if (unitStateRec != null && unitStateRec.get("region") != null) unitStateRec.get("region").toString else ""
-            if (!targetPath.contains(unitRegion)) {
+            val pathEndpoints = targetPath.split("-to-", 2)
+            val unitAtEndpoint = pathEndpoints.length == 2 && (pathEndpoints(0) == unitRegion || pathEndpoints(1) == unitRegion)
+            if (!unitAtEndpoint) {
                sendToDlq(record, "UNIT_NOT_ADJACENT", "Unit is not in an endpoint region of the path")
                return
             }

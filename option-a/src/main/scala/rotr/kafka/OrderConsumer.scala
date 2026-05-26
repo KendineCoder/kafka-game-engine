@@ -563,7 +563,15 @@ object OrderConsumer {
                     OrderConsumerState.nazgulBlockedPaths += (unitId -> pathId)
                 }
                 sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.BlockPath(system.ignoreRef)
+                // Broadcast PathStatusChanged so SSE clients update the map immediately
+                val psSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
+                val psRecord = new org.apache.avro.generic.GenericData.Record(psSchema)
+                psRecord.put("pathId", pathId)
+                psRecord.put("status", "BLOCKED")
+                implicit val sys: akka.actor.typed.ActorSystem[_] = system
+                EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
             }
+
       } else if (orderType == "DESTROY_RING") {
           sharding.entityRefFor(WorldStateActor.TypeKey, "singleton") ! WorldStateActor.DestroyRing(system.ignoreRef)
       } else if (orderType == "PROCESS_TURN") {
