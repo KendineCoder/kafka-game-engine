@@ -129,7 +129,12 @@ object OrderConsumer {
                             }
                         }
 
-                        unitStates.foreach { state =>
+                        val latestUnitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").map { u =>
+                            sharding.entityRefFor(UnitActor.TypeKey, u).ask[UnitActor.UnitStateResponse](ref => UnitActor.GetState(ref))
+                        })
+                        val latestUnitStates = Await.result(latestUnitStatesF, 5.seconds)
+
+                        latestUnitStates.foreach { state =>
                             if (state.route.nonEmpty && state.routeIdx < state.route.length && !compromisedUnits.contains(state.id)) {
                                 val pathId = state.route(state.routeIdx)
                                 val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
@@ -429,23 +434,37 @@ object OrderConsumer {
       if (orderType == "ASSIGN_ROUTE") {
           import spray.json._
           import DefaultJsonProtocol._
+          import akka.actor.typed.scaladsl.AskPattern._
+          import akka.util.Timeout
+          import scala.concurrent.duration._
+          implicit val timeout: Timeout = 3.seconds
+          implicit val scheduler = system.scheduler
           try {
               val route = payload.parseJson.convertTo[List[String]]
               if (isFrodo) {
-                  sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.AssignRoute(route, system.ignoreRef)
+                  val f = sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask[RingBearerActor.Confirmation](ref => RingBearerActor.AssignRoute(route, ref))
+                  scala.concurrent.Await.result(f, 3.seconds)
               } else {
-                  sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.AssignRoute(route, system.ignoreRef)
+                  val f = sharding.entityRefFor(UnitActor.TypeKey, unitId).ask[UnitActor.Confirmation](ref => UnitActor.AssignRoute(route, ref))
+                  scala.concurrent.Await.result(f, 3.seconds)
               }
           } catch { case e: Exception => system.log.error("Failed to parse ASSIGN_ROUTE payload", e) }
       } else if (orderType == "REDIRECT_UNIT") {
           import spray.json._
           import DefaultJsonProtocol._
+          import akka.actor.typed.scaladsl.AskPattern._
+          import akka.util.Timeout
+          import scala.concurrent.duration._
+          implicit val timeout: Timeout = 3.seconds
+          implicit val scheduler = system.scheduler
           try {
               val route = payload.parseJson.convertTo[List[String]]
               if (isFrodo) {
-                  sharding.entityRefFor(RingBearerActor.TypeKey, "singleton") ! RingBearerActor.RedirectRoute(route, system.ignoreRef)
+                  val f = sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask[RingBearerActor.Confirmation](ref => RingBearerActor.RedirectRoute(route, ref))
+                  scala.concurrent.Await.result(f, 3.seconds)
               } else {
-                  sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.RedirectRoute(route, system.ignoreRef)
+                  val f = sharding.entityRefFor(UnitActor.TypeKey, unitId).ask[UnitActor.Confirmation](ref => UnitActor.RedirectRoute(route, ref))
+                  scala.concurrent.Await.result(f, 3.seconds)
               }
           } catch { case e: Exception => system.log.error("Failed to parse REDIRECT_UNIT payload", e) }
       } else if (orderType == "REINFORCE_REGION") {

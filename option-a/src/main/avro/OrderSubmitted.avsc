@@ -8,6 +8,7 @@
     {"name": "orderType", "type": "string"},
     {"name": "payload", "type": "bytes"},
     {"name": "turn", "type": "int"},
-    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"}
+    {"name": "timestamp", "type": "long", "logicalType": "timestamp-millis"},
+    {"name": "routeRiskScore", "type": ["null", "int"], "default": null}
   ]
 }

@@ -13,15 +13,38 @@ document.addEventListener('DOMContentLoaded', () => {
     function connectSSE() {
         if (eventSource) eventSource.close();
         
-        // In a real implementation, the URL would be configured to point to the Akka HTTP server
         const side = playerSideSelect.value;
+        
+        // Fetch current server state first to synchronize turn
+        fetch(`http://localhost:8080/game/state?side=${side}`)
+            .then(res => res.json())
+            .then(state => {
+                if (state && typeof state.turn !== 'undefined') {
+                    currentTurn = state.turn;
+                    turnDisplay.innerText = currentTurn;
+                    logEvent('System', `Synchronized with server. Current Turn: ${currentTurn}`);
+                    
+                    // Trigger unit selection update to refresh available orders for this turn
+                    updateUnitSelection();
+                }
+            })
+            .catch(err => {
+                console.error("Failed to sync state on connect:", err);
+                logEvent('Error', 'Failed to synchronize turn with server');
+            });
+
         const url = `http://localhost:8080/events?side=${side}`;
         
         // Real SSE Connection
         eventSource = new EventSource(url);
         eventSource.onmessage = (e) => {
-            const event = JSON.parse(e.data);
-            handleEvent(event);
+            try {
+                if (!e.data || e.data.trim() === '') return;
+                const event = JSON.parse(e.data);
+                handleEvent(event);
+            } catch (err) {
+                console.error("Failed to parse SSE data:", err, e.data);
+            }
         };
         
         eventSource.onerror = (e) => {
@@ -72,15 +95,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 logEvent('Alert', `Ring Bearer Spotted on path ${event.pathId}!`);
                 break;
             case 'RingBearerMoved':
-                logEvent('System', `Ring Bearer moved to ${event.region}`);
-                moveUnitIconOnMap('ring-bearer', event.region);
+                logEvent('System', `Ring Bearer moved to ${event.region || event.trueRegion || event.toRegion || event.to}`);
+                moveUnitIconOnMap('ring-bearer', event.region || event.trueRegion || event.toRegion || event.to);
                 if (document.getElementById('unit-select').value === 'ring-bearer') {
                     updateSelectedUnitLocation();
                 }
                 break;
             case 'UnitMoved':
-                logEvent('System', `Unit ${event.unitId} moved to ${event.region}`);
-                moveUnitIconOnMap(event.unitId, event.region);
+                const targetRegion = event.region || event.toRegion || event.to;
+                logEvent('System', `Unit ${event.unitId} moved to ${targetRegion}`);
+                moveUnitIconOnMap(event.unitId, targetRegion);
                 if (document.getElementById('unit-select').value === event.unitId) {
                     updateSelectedUnitLocation();
                 }
@@ -208,6 +232,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (frodoIcon) {
             frodoIcon.style.display = playerSideSelect.value === 'SHADOW' ? 'none' : 'block';
         }
+        connectSSE(); // Automatically reconnect and synchronize state for the new side
     });
     updateUnitSelection(); // Initial call
 

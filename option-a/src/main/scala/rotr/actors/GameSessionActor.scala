@@ -24,7 +24,7 @@ object GameSessionActor {
           val currentTurn = turn + 1
           context.log.info(s"Turn $currentTurn started!")
           // Notify WorldStateActor to process turn
-          // worldStateActor ! WorldStateActor.ProcessTurn(currentTurn, context.self)
+          worldStateActor ! WorldStateActor.ProcessTurn(currentTurn, context.system.ignoreRef)
           running(currentTurn)
 
         case EndGame(winner, cause) =>

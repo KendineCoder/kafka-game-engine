@@ -65,9 +65,12 @@ object ApiRouter {
             val side = sideOpt.getOrElse("FREE_PEOPLES")
             val sharding = ClusterSharding(system)
             implicit val timeout: Timeout = 3.seconds
-            onSuccess(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))) { rbState =>
-              val region = if (side == "SHADOW" && !rbState.exposed) "" else rbState.trueRegion
-              complete(s"""{"ring-bearer":{"currentRegion":"$region"}}""")
+            val stateF = sharding.entityRefFor(rotr.actors.WorldStateActor.TypeKey, "singleton").ask[rotr.actors.WorldStateActor.WorldStateResponse](ref => rotr.actors.WorldStateActor.GetWorldState(ref))
+            onSuccess(stateF) { wsState =>
+              onSuccess(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))) { rbState =>
+                val region = if (side == "SHADOW" && !rbState.exposed) "" else rbState.trueRegion
+                complete(s"""{"turn":${wsState.turn},"ring-bearer":{"currentRegion":"$region"}}""")
+              }
             }
           }
         }
@@ -184,7 +187,7 @@ object ApiRouter {
                       record.put("payload", java.nio.ByteBuffer.wrap(payloadToSave.getBytes("UTF-8")))
                       record.put("turn", req.turn)
                       record.put("timestamp", System.currentTimeMillis())
-                      EventProducer.publish("game.orders.validated", req.playerId, record)
+                      EventProducer.publish("game.orders.validated", "SYSTEM_TURN_SYNC", record)
                       complete("202 Accepted")
                   }
               }
@@ -315,31 +318,30 @@ object ApiRouter {
                 val record = msg.value()
                 var jsonStr = record.toString
                 
-                if (msg.key() == "WorldStateSnapshot") {
-                   jsonStr = s"""{"type":"WorldStateSnapshot", "data": $jsonStr, "turn": ${record.get("turn")}}"""
-                   if (side == "SHADOW") {
-                       val rbRec = record.get("ringBearer").asInstanceOf[GenericRecord]
-                       val isExposed = rbRec.get("exposed").asInstanceOf[Boolean]
-                       if (!isExposed) {
-                           jsonStr = jsonStr.replaceAll("\"trueRegion\": \"[^\"]+\"", "\"trueRegion\": \"\"")
-                       }
-                   }
-                } else if (msg.key() == "GameOver") {
-                   jsonStr = s"""{"type":"GameOver", "winner": "${record.get("winner")}", "cause": "${record.get("cause")}"}"""
-                } else if (msg.key() == "RegionControlChanged") {
-                    val sideClass = if (record.get("controlledBy").toString == "FREE_PEOPLES") "free-peoples" else "shadow"
-                    jsonStr = s"""{"type":"RegionCaptured", "region": "${record.get("regionId")}", "newClass": "$sideClass"}"""
-                } else if (msg.key() == "BattleResolved") {
-                    jsonStr = s"""{"type":"BattleResolved", "region": "${record.get("regionId")}", "attackerWon": ${record.get("attackerWon")}, "attackerStrength": ${record.get("attackerStrength")}, "defenderStrength": ${record.get("defenderStrength")}}"""
-                } else if (msg.key() == "UnitMoved") {
-                    val uId = record.get("unitId").toString
-                    val toReg = record.get("toRegion").toString
-                    if (side == "SHADOW" && allUnits.get(uId).exists(_.unitClass == "RingBearer")) {
-                        jsonStr = s"""{"type":"noop"}"""
-                    } else {
-                        jsonStr = s"""{"type":"UnitMoved", "unitId": "$uId", "toRegion": "$toReg"}"""
-                    }
-                } else if (msg.key() == "RingBearerSpotted") {
+                 if (msg.key() == "WorldStateSnapshot") {
+                    val turnVal = record.get("turn").asInstanceOf[Int]
+                    val rbRec = record.get("ringBearer").asInstanceOf[GenericRecord]
+                    val trueRegionVal = rbRec.get("trueRegion").toString
+                    val exposedVal = rbRec.get("exposed").asInstanceOf[Boolean]
+                    
+                    val region = if (side == "SHADOW" && !exposedVal) "" else trueRegionVal
+                    jsonStr = s"""{"type":"WorldStateSnapshot", "turn": $turnVal, "data": {"turn": $turnVal, "ringBearer": {"trueRegion": "$region", "exposed": $exposedVal}}}"""
+                 } else if (msg.key() == "GameOver") {
+                    jsonStr = s"""{"type":"GameOver", "winner": "${record.get("winner")}", "cause": "${record.get("cause")}"}"""
+                 } else if (msg.key() == "RegionControlChanged") {
+                     val sideClass = if (record.get("controlledBy").toString == "FREE_PEOPLES") "free-peoples" else "shadow"
+                     jsonStr = s"""{"type":"RegionCaptured", "region": "${record.get("regionId")}", "newClass": "$sideClass"}"""
+                 } else if (msg.key() == "BattleResolved") {
+                     jsonStr = s"""{"type":"BattleResolved", "region": "${record.get("regionId")}", "attackerWon": ${record.get("attackerWon")}, "attackerStrength": ${record.get("attackerStrength")}, "defenderStrength": ${record.get("defenderStrength")}}"""
+                 } else if (msg.key() == "UnitMoved") {
+                     val uId = record.get("unitId").toString
+                     val toReg = if (record.getSchema.getField("toRegion") != null) record.get("toRegion").toString else if (record.getSchema.getField("to") != null) record.get("to").toString else ""
+                     if (side == "SHADOW" && allUnits.get(uId).exists(_.unitClass == "RingBearer")) {
+                         jsonStr = s"""{"type":"noop"}"""
+                     } else {
+                         jsonStr = s"""{"type":"UnitMoved", "unitId": "$uId", "region": "$toReg"}"""
+                     }
+                 } else if (msg.key() == "RingBearerSpotted") {
                     if (side == "FREE_PEOPLES") {
                         jsonStr = s"""{"type":"noop"}"""
                     } else {
