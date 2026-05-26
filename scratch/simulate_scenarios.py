@@ -33,6 +33,7 @@ def reset_and_wait():
         req = urllib.request.Request("http://localhost:8090/reset", data=b"")
         with urllib.request.urlopen(req, timeout=5) as res:
             print("Reset triggered via reset-server, waiting for nodes to re-stabilize...")
+            time.sleep(3) # Let the old containers teardown begin
     except Exception as e:
         print(f"Reset server request skipped or failed: {e}. Proceeding with existing session...")
         time.sleep(2)
@@ -83,7 +84,23 @@ def advance_turn(turn):
         "turn": turn
     })
     print(f"FP End Turn: {code1}, Shadow End Turn: {code2}")
-    time.sleep(2) # Allow cluster to process turn
+    
+    # Poll state until turn advances
+    expected = turn + 1
+    start = time.time()
+    while time.time() - start < 15:
+        url = f"{BASE_URL}/game/state?side=FREE_PEOPLES"
+        try:
+            with urllib.request.urlopen(url, timeout=2) as res:
+                data = json.loads(res.read().decode("utf-8"))
+                current = data.get("turn", 0)
+                if current == expected:
+                    print(f"  Server successfully advanced to turn {current}")
+                    return
+        except Exception:
+            pass
+        time.sleep(0.5)
+    print(f"  Warning: Server failed to advance to turn {expected} within 15 seconds.")
 
 def run_tests():
     reset_and_wait()

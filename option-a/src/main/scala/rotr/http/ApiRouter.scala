@@ -313,7 +313,13 @@ object ApiRouter {
               .withGroupId(java.util.UUID.randomUUID().toString)
               .withProperty(org.apache.kafka.clients.consumer.ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
 
-            val events = Consumer.plainSource(consumerSettings, Subscriptions.topics("game.broadcast"))
+            val topics = if (side == "SHADOW") {
+              List("game.broadcast", "game.ring.detection")
+            } else {
+              List("game.broadcast", "game.ring.position")
+            }
+
+            val events = Consumer.plainSource(consumerSettings, Subscriptions.topics(topics: _*))
               .map { msg =>
                 val record = msg.value()
                 var jsonStr = record.toString

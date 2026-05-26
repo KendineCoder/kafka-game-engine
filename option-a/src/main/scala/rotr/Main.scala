@@ -74,6 +74,10 @@ object Main {
         akka.cluster.typed.SingletonActor(rotr.actors.AnalysisActor(), "AnalysisActor")
       )
 
+      // Wait for Kafka topic partition metadata to stabilize in broker
+      system.log.info("Waiting 10 seconds for Kafka topics and Schema Registry to stabilize partition metadata...")
+      Thread.sleep(10000)
+
       // Initialize Kafka Producers & Consumers
       EventProducer.init(schemaRegistryUrl, bootstrapServers)
       OrderConsumer.start(schemaRegistryUrl, bootstrapServers, units)

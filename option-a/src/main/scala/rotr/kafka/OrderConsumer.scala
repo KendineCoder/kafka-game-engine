@@ -75,13 +75,28 @@ object OrderConsumer {
                         implicit val timeout: Timeout = 5.seconds
                         implicit val ec: scala.concurrent.ExecutionContext = system.executionContext
                         
-                        val unitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").map { u =>
+                        val unitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").toList.map { u =>
                             sharding.entityRefFor(UnitActor.TypeKey, u).ask(ref => UnitActor.GetState(ref))
                         })
                         val unitStates = Await.result(unitStatesF, 5.seconds)
 
+                        // Step 3 presence check: A path remains BLOCKED only while the blocking unit stays at one of its endpoint regions.
+                        // If the blocking Nazgul moves away, is destroyed, or is respawning, the path reverts to OPEN.
+                        OrderConsumerState.nazgulBlockedPaths.toList.foreach { case (nid, pId) =>
+                            val nazgulStateOpt = unitStates.find(_.id == nid)
+                            val pathEndpoints = pId.split("-to-").toSet
+                            val shouldClear = nazgulStateOpt.forall { ns =>
+                                ns.status != "ACTIVE" || !pathEndpoints.contains(ns.region)
+                            }
+                            if (shouldClear) {
+                                sharding.entityRefFor(PathActor.TypeKey, pId) ! PathActor.ClearPath(system.ignoreRef)
+                                OrderConsumerState.nazgulBlockedPaths -= nid
+                                system.log.info(s"Nazgul $nid is no longer active or at path $pId endpoints. Path is unblocked.")
+                            }
+                        }
+
                         // Step 3: BlockPath & SearchPath
-                        blockOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        blockOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
                         
                         // Check newly blocked paths for RouteCompromised
                         val newlyBlocked = blockOrders.filter(_.orderType == "BLOCK_PATH").map(_.payload.replace("\"", ""))
@@ -107,16 +122,16 @@ object OrderConsumer {
                         }
                         
                         // Step 4: ReinforceRegion & DeployNazgul
-                        reinforceOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        reinforceOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
 
                         // Step 5: FortifyRegion
-                        fortifyOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        fortifyOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
 
                         // Step 6: MaiaAbility
-                        maiaOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        maiaOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
 
                         // Step 7: Auto-advance (Move Unit / Routes)
-                        moveOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        moveOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
                         
                         def resolveDestination(currentRegion: String, pathId: String): String = {
                             val endpoints = pathId.split("-to-")
@@ -129,7 +144,7 @@ object OrderConsumer {
                             }
                         }
 
-                        val latestUnitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").map { u =>
+                        val latestUnitStatesF = Future.sequence(allUnits.keys.filter(id => allUnits(id).unitClass != "RingBearer").toList.map { u =>
                             sharding.entityRefFor(UnitActor.TypeKey, u).ask[UnitActor.UnitStateResponse](ref => UnitActor.GetState(ref))
                         })
                         val latestUnitStates = Await.result(latestUnitStatesF, 5.seconds)
@@ -222,7 +237,7 @@ object OrderConsumer {
                                   record.put("regionId", nextRegion)
                                   record.put("turn", OrderConsumerState.currentTurn)
                                   record.put("timestamp", System.currentTimeMillis())
-                                  EventProducer.publish("game.broadcast", "ring-bearer", record)
+                                  EventProducer.publish("game.ring.detection", "RingBearerSpotted", record)
                               }
                               if (pathState.surveillanceLevel == 3 && OrderConsumerState.currentTurn <= 3) {
                                   // Saruman overrides the turn <= 3 rule
@@ -236,7 +251,7 @@ object OrderConsumer {
                                   record.put("regionId", nextRegion)
                                   record.put("turn", OrderConsumerState.currentTurn)
                                   record.put("timestamp", System.currentTimeMillis())
-                                  EventProducer.publish("game.broadcast", "ring-bearer", record)
+                                  EventProducer.publish("game.ring.detection", "RingBearerSpotted", record)
                               }
                             }
                         }
@@ -341,7 +356,7 @@ object OrderConsumer {
                         }
 
                         // Destroy Ring checks
-                        destroyOrders.foreach(processOrder(_, allUnits, sharding, system))
+                        destroyOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
 
                         // Step 9: Detection
                         if (OrderConsumerState.currentTurn > 3) {
@@ -373,7 +388,7 @@ object OrderConsumer {
                                 record.put("regionId", rbStateCurrent.trueRegion)
                                 record.put("turn", OrderConsumerState.currentTurn)
                                 record.put("timestamp", System.currentTimeMillis())
-                                EventProducer.publish("game.broadcast", "RingBearerDetected", record)
+                                EventProducer.publish("game.ring.detection", "RingBearerDetected", record)
                             }
                         }
 
@@ -421,7 +436,7 @@ object OrderConsumer {
       .runWith(Sink.ignore)
   }
 
-  private def processOrder(order: TurnOrder, allUnits: Map[String, rotr.models.UnitConfig], sharding: akka.cluster.sharding.typed.scaladsl.ClusterSharding, system: ActorSystem[_]): Unit = {
+  private def processOrder(order: TurnOrder, allUnits: Map[String, rotr.models.UnitConfig], sharding: akka.cluster.sharding.typed.scaladsl.ClusterSharding, system: ActorSystem[_], unitStates: List[UnitActor.UnitStateResponse]): Unit = {
       val unitConfOpt = allUnits.get(order.unitId)
       if (unitConfOpt.isEmpty) return
       
@@ -535,7 +550,12 @@ object OrderConsumer {
       } else if (orderType == "BLOCK_PATH") {
             val pathId = payload.replace("\"", "")
             val pathEndpoints = pathId.split("-to-").toSet
-            val guardPresent = OrderConsumerState.guardLocations.values.exists(pathEndpoints.contains)
+            
+            // Check if any active FellowshipGuard is present at either endpoint of the path using real-time unitStates
+            val guardPresent = unitStates.exists { u =>
+                allUnits(u.id).unitClass == "FellowshipGuard" && u.status == "ACTIVE" && pathEndpoints.contains(u.region)
+            }
+            
             if (isNazgul && guardPresent) {
                 system.log.info(s"Nazgul block failed: FellowshipGuard is present at one of the endpoints of $pathId")
             } else {
