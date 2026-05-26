@@ -271,7 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- COMBAT SIMULATION DATA (Client-Side Mock for Demo) ---
     const unitDb = {
         "ring-bearer": { name: "Frodo", side: "FREE_PEOPLES", startRegion: "the-shire" },
-        "aragorn": { name: "Aragorn", side: "FREE_PEOPLES", startRegion: "rivendell" },
+        "aragorn": { name: "Aragorn", side: "FREE_PEOPLES", startRegion: "bree" },
         "gandalf": { name: "Gandalf", side: "FREE_PEOPLES", startRegion: "rivendell" },
         "legolas": { name: "Legolas", side: "FREE_PEOPLES", startRegion: "rivendell" },
         "gimli": { name: "Gimli", side: "FREE_PEOPLES", startRegion: "rivendell" },
@@ -543,6 +543,26 @@ document.addEventListener('DOMContentLoaded', () => {
         if (type === 'ASSIGN_ROUTE' || type === 'REDIRECT_UNIT') {
             payloadSelect.style.display = 'none';
             if (routeContainer) routeContainer.style.display = 'flex';
+            // Auto-set route-source to unit's current region
+            const unitId = unitSelectDropdown.value;
+            if (unitId) {
+                fetch(`http://localhost:8080/unit/state?unitId=${unitId}`)
+                    .then(r => r.json())
+                    .then(data => {
+                        if (data.region) {
+                            sourceSelect.value = data.region;
+                        } else {
+                            // fallback to unitDb startRegion
+                            const info = unitDb[unitId];
+                            if (info && info.startRegion) sourceSelect.value = info.startRegion;
+                        }
+                    })
+                    .catch(() => {
+                        // fallback to unitDb startRegion
+                        const info = unitDb[unitId];
+                        if (info && info.startRegion) sourceSelect.value = info.startRegion;
+                    });
+            }
         } else {
             payloadSelect.style.display = 'block';
             if (routeContainer) routeContainer.style.display = 'none';
