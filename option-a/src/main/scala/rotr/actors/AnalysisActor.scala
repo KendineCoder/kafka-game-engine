@@ -85,7 +85,18 @@ object AnalysisActor {
         var blockedCount = 0
         var threatenedCount = 0
         
-        var localNazgulProximityCount = 0
+        // Get all regions on the route
+        val routeRegions = if (routePathIds.isEmpty) Set.empty[String] else {
+          val start = routePathIds.head.split("-to-").head
+          val rests = routePathIds.map(_.split("-to-").last)
+          (start :: rests).toSet
+        }
+
+        // Count Nazguls within 2 graph hops of any region on this route
+        val localNazgulProximityCount = nazguls.count { state =>
+          state.status == "ACTIVE" && state.region.nonEmpty && routeRegions.exists(r => GameMap.distance(state.region, r) <= 2)
+        }
+
         routePathIds.foreach { pId =>
           val pState = pathMap.get(pId)
           pState.foreach { ps =>
@@ -99,15 +110,12 @@ object AnalysisActor {
           val rState = regionMap.get(dest)
           rState.foreach { rs =>
             risk += rs.threatLevel
-            if (nazgulRegions.contains(dest)) {
-              risk += 2
-              localNazgulProximityCount += 1
-            }
           }
         }
         
         risk += blockedCount * 5
         risk += threatenedCount * 2
+        risk += localNazgulProximityCount * 2
         
         RouteRisk(name, risk, routePathIds, blockedCount, localNazgulProximityCount)
       }.sortBy(_.riskScore)

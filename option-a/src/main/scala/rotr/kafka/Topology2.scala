@@ -101,11 +101,24 @@ class RiskEnrichmentProcessor extends Processor[String, GenericRecord, String, G
 
       var riskScore = 0
 
-      // Get Nazgul current regions
-      val nazgulRegions = nazgulIds.flatMap { nId =>
+      // Get Nazguls active regions
+      val activeNazguls = nazgulIds.flatMap { nId =>
         val state = unitStore.get(nId)
-        if (state != null && state.get("region") != null) Some(state.get("region").toString) else None
-      }.toSet
+        if (state != null && state.get("status") != null && state.get("status").toString == "ACTIVE" && state.get("region") != null) {
+          Some(state.get("region").toString)
+        } else None
+      }
+
+      // Get all regions on the route
+      val routeRegions = if (routePaths.isEmpty) Set.empty[String] else {
+        val start = routePaths.head.split("-to-").head
+        val rests = routePaths.map(_.split("-to-").last)
+        (start :: rests).toSet
+      }
+
+      val nazgulProximityCount = activeNazguls.count { nReg =>
+        routeRegions.exists(r => rotr.models.GameMap.distance(nReg, r) <= 2)
+      }
 
       routePaths.foreach { pId =>
         val pState = pathStore.get(pId)
@@ -122,8 +135,9 @@ class RiskEnrichmentProcessor extends Processor[String, GenericRecord, String, G
         if (rState != null) {
           riskScore += rState.get("threatLevel").asInstanceOf[Int]
         }
-        if (nazgulRegions.contains(dest)) riskScore += 2
       }
+
+      riskScore += nazgulProximityCount * 2
 
       order.put("routeRiskScore", riskScore)
       context.forward(record.withValue(order))

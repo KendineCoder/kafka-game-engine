@@ -255,19 +255,24 @@ object OrderConsumer {
                                 
                                 val attackerLeadership = unitStates.exists(u => u.region == attackerState.region && allUnits(u.id).side == attackerConf.side && allUnits(u.id).leadership)
                                 val defenderLeadership = defenders.exists(u => allUnits(u.id).leadership)
+
+                                val otherAttackingAllies = unitStates.filter(u => u.region == attackerState.region && u.id != attackerState.id && allUnits(u.id).side == attackerConf.side && u.status == "ACTIVE")
+                                val otherDefendingAllies = defenders.filter(u => !allUnits(u.id).leadership)
+
+                                val attackerLBonus = if (attackerLeadership && otherAttackingAllies.nonEmpty) 1 else 0
+                                val defenderLBonus = if (defenderLeadership && otherDefendingAllies.nonEmpty) 1 else 0
+
+                                val fortBonus = if (regionState.fortified) 2 else 0
+                                val terrainBonus = if (attackerConf.unitClass == "Nazgul" || attackerConf.unitClass == "WitchKing") 0 else regionState.terrainBonus
                                 
-                                  val attackerLBonus = if (attackerLeadership) 1 else 0
-                                  val fortBonus = if (regionState.fortified) 2 else 0
-                                  val terrainBonus = if (attackerConf.unitClass == "Nazgul" || attackerConf.unitClass == "WitchKing") 0 else regionState.terrainBonus
-                                  
-                                  val (attackerWon, damage) = rotr.models.CombatSystem.resolveCombat(
+                                val (attackerWon, damage) = rotr.models.CombatSystem.resolveCombat(
                                     attackerPowerRaw = attackerState.strength,
-                                    defenderPowerRaw = defenderPowerRaw + (if (defenderLeadership) 1 else 0),
+                                    defenderPowerRaw = defenderPowerRaw + defenderLBonus,
                                     terrainBonus = terrainBonus,
                                     fortificationBonus = fortBonus,
                                     ignoresFortress = attackerConf.ignoresFortress,
                                     leadershipBonus = attackerLBonus
-                                  )
+                                )
                                 
                                 if (attackerWon) {
                                     defenders.foreach { d => sharding.entityRefFor(UnitActor.TypeKey, d.id) ! UnitActor.ApplyDamage(damage, system.ignoreRef) }
