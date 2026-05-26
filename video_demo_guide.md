@@ -280,6 +280,60 @@ Değerlendirmede kodun kalbi olan şu bileşenleri gösterin:
     *   Workspace dizinindeki entegrasyon test scriptlerini (`python scratch/test_game_over.py` ve `python scratch/simulate_scenarios.py`) çalıştırarak oyunun baştan sona otomatik simülasyonunu ve senaryoların doğruluğunu kanıtlayın.
 
 ### 5. Raporun (Mimari Belgesinin) Açıklanması
-*   Proje kök dizininde bulunan **[architecture_document.md](file:///c:/Users/osman/OneDrive/Masaüstü/dis/dis/architecture_document.md)** belgesini açın.
+*   Proje kök dizininde bulunan **[architecture_document.md](file:///c:/Users/osman/OneDrive/Masaüstü/dis/architecture_document.md)** belgesini açın.
 *   Mermaid şemaları ile çizilmiş olan **Sistem Mimarisi**, **Aktör Hiyerarşisi**, **Durum Makineleri** ve **Kafka Topolojilerini** eğitmenlere kısaca özetleyin. 
 *   Akka modelinin concurrent ve turn-based yapıda sağladığı lock-free durum yönetimini (Paradigm Justification) vurgulayın.
+
+---
+
+## 🎤 RAPORLARIN VE DİYAGRAMLARIN VİDEO SUNUM ANLATIM METNİ (TÜRKÇE)
+
+*Eğer sunum videosunda veya canlı jüride mimari raporu (architecture_document.md) açıp şemaları açıklamanız istenirse, aşağıdaki akıcı ve teknik olarak son derece yetkin Türkçe metni doğrudan seslendirerek anlatabilirsiniz. Bu metin, şemaları eğitmenlere en profesyonel şekilde aktaracaktır.*
+
+---
+
+### 🎙️ Giriş ve Genel Mimari Yaklaşım (System Diagram & Data Flow)
+
+> **"Değerli hocalarım, şimdi sizlere projemizin bel kemiğini oluşturan dağıtık mimariyi ve veri akış şemamızı açıklamak istiyorum. (Rapordaki '1.1 Architectural Blueprint' şemasını ekranda gösterin.)**
+>
+> Projemizde **Option A (Akka Typed Cluster Sharding + Kafka)** paradigmasını seçtik. Bu mimarinin en büyük avantajı, tamamen **olay güdümlü (event-driven)** olması ve **durumsuz (stateless) sunum katmanı** ile **durumlu (stateful) oyun motorunu** birbirinden kusursuz şekilde ayırmasıdır.
+>
+> **Veri akışımız şu şekilde işliyor:**
+> 1. Kullanıcı arayüzünden gelen tüm ham oyuncu hareketleri ve büyü istekleri, REST API katmanımıza (`ApiRouter`) HTTP POST olarak düşer. API katmanımız durumsuzdur ve gelen istekleri Avro şemasıyla doğrulayıp doğrudan `game.orders.raw` Kafka konusuna yazar. İstemciye anında `202 Accepted` yanıtı dönülerek arka planda işleme başlanır.
+> 2. `OrderConsumer` adını verdiğimiz Akka Stream yapımız, bu ham emirleri tüketir. Kafka üzerinde çalışan KTable yapılarından (yollar, birimler ve turn bilgisi) güncel verileri çekerek **8 kritik oyun kuralını** doğrular. Hatalı emirleri doğrudan `game.dlq` (Dead Letter Queue) konusuna fırlatırken, geçerli emirleri `game.orders.validated` konusuna yazar.
+> 3. Buradan sonra cluster sharding yapımız devreye girer. Emirler, küme içerisindeki sharded aktörlere (`UnitActor`, `PathActor`, `RegionActor`) veya cluster singleton olarak çalışan merkezi yöneticilere (`WorldStateActor`, `RingBearerActor`) typed mesajlar olarak dağıtılır.
+>
+> Bu sayede ağ yükünü ve hesaplama maliyetini 3 ayrı Akka düğümüne dinamik olarak dağıtmış oluyoruz."
+
+---
+
+### 🎙️ Aktör Hiyerarşisi ve Hata Toleransı (Actor Hierarchy & Supervision)
+
+> **"Şimdi sistemimizin iç yapısını ve hata toleransı (fault-tolerance) mekanizmalarımızı göstermek istiyorum. (Rapordaki '2.1 Actor Hierarchy' şemasını açın.)**
+>
+> Akka Typed hiyerarşimizde her aktörün yaşam döngüsü ve olası sistem çökmelerindeki kurtarma stratejisi en ince ayrıntısına kadar planlanmıştır:
+> *   **UnitSupervisor (Birim Denetleyici):** En kritik durumları barındıran `UnitActor` shard'larımızı yönetir. Birim aktörlerinde sistem kaynaklı bir çökme (örneğin LevelDB yazım hatası) yaşanırsa, denetleyicimiz **Exponential Backoff (Üstel Geri Çekilme)** stratejisini uygular. Hatalar ardı ardına devam ederse 200 milisaniyeden başlayıp 30 saniyeye kadar bekleme süreleri koyarak sistemi boğmaktan kaçınır. 60 saniyede 5'ten fazla çökme olursa hata sistem geneline eskalasyonla iletilir.
+> *   **Path ve Region Denetleyicilerimiz:** Kullanıcılardan gelebilecek geçersiz geçiş isteklerinde veya sıra dışı durumlarda aktörün tamamen kapanıp durumunu kaybetmemesi için **'Resume' (Devam Et)** stratejisiyle yapılandırılmıştır. Yani iş mantığı hatalarında aktör sıfırlanmaz, hata loglanır ve aktör çalışmaya devam eder.
+> *   **Durum Geri Yükleme (LevelDB):** Her aktör birer `EventSourcedBehavior` nesnesidir. Aktörler üzerindeki durum değişimleri LevelDB Journal'a yazılır ve her 10 olayda bir snapshot (durum resmi) alınır. Bir düğüm çöktüğünde aktör yeni düğümde ayağa kalkarken önce en son snapshot'ı yükler, ardından kalan journal loglarını yeniden işleterek (replay) milisaniyeler içinde çöküş anındaki tam durumuna geri döner."
+
+---
+
+### 🎙️ Durum Makineleri (State Machines)
+
+> **"Birimlerimizin ve harita yollarımızın durum geçişleri tamamen dinamik durum makineleri tarafından kontrol edilmektedir. (Rapordaki '2.2 UnitActor' ve '2.3 PathActor' şemalarını gösterin.)**
+>
+> *   **UnitActor Durum Makinesi:** Birimlerimiz başlangıçta `ACTIVE` durumdadır. Hareket emirlerinde geçici olarak `Moving` durumuna geçerler ve adım tamamlandığında `ACTIVE` durumuna geri dönerler. Eğer savaşta güçleri 0'ın altına düşerse, birimin konfigürasyon özelliklerine bakarız. Eğer birim Witch-King gibi `indestructible` ise gücü en az 1'de sabitlenir ve `ACTIVE` kalır. Nazgûl'ler gibi `respawns` özelliği varsa `RESPAWNING` durumuna geçerek 3 tur boyunca beklerler. Diğer normal birimler ise doğrudan `DESTROYED` durumuna geçer.
+> *   **PathActor Durum Makinesi:** Yollarımız varsayılan olarak `OPEN` durumundadır. Yol kapatıldığında `BLOCKED` durumuna geçerler. Gandalf yetenek kullandığında yol `TEMPORARILY_OPEN` durumuna geçer ve 2 turluk dahili sayacını başlatır. Süre dolduğunda üzerinde halen düşman bir blokçu varsa tekrar otomatik olarak `BLOCKED` durumuna döner, yoksa `OPEN` durumuna geri çekilir. Saruman'ın kalıcı yozlaştırma yeteneğinde ise yol doğrudan `PathCorrupted` eventini yayar ve yozlaşma kalıcı hale gelir."
+
+---
+
+### 🎙️ Kafka Yapısı ve Bilgi Asimetrisi (Kafka Topics & Information Asymmetry)
+
+> **"Son olarak Kafka konularımızı ve bilgi gizliliğini nasıl sağladığımızı açıklayayım. (Rapordaki '3.1 Topic' şemasını ve tablosunu gösterin.)**
+>
+> Sistemimizde **10 adet benzersiz Kafka konusu** aktif olarak kullanılmaktadır. Bunlar arasında bilgi asimetrisini korumak adına çok hassas bir veri yönlendirme mekanizması kurduk:
+> *   Yüzük Taşıyıcısının (Frodo) gerçek konumu asla genel `game.broadcast` veya `game.session` konularında yayınlanmaz. Sadece cluster içindeki `RingBearerActor` singleton'ında saklanır.
+> *   Frodo'nun konum güncellemeleri yalnızca Light Side oyuncusuna özel `game.ring.position` konusuna yazılırken; yakalanma ve tespit edilme olayları Dark Side oyuncusuna özel `game.ring.detection` konusuna gider.
+> *   `ApiRouter` katmanımız, Dark Side tarayıcısına SSE akışı yaparken genel durum şeması olan `WorldStateSnapshot` içerisindeki `ringBearer.currentRegion` değerini ağ seviyesinde boş dize (`""`) olarak maskeler. Böylece Dark Side oyuncusu, Frodo yakalanmadığı veya tespit edilmediği sürece onun yerini ağ trafiğini dinlese bile asla öğrenemez.
+> *   Ayrıca, sistem çökmelerinde en son oyun durumunu kurtarmak amacıyla `game.session` üzerinde **Log Compaction (Günlük Sıkıştırma)** politikası kullanılarak sadece en güncel oturum bilgisinin saklanması garanti edilmiştir."
+
