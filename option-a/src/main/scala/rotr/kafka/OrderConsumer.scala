@@ -64,6 +64,7 @@ object OrderConsumer {
                     OrderConsumerState.endedPlayers.clear()
                     
                     try {
+                        OrderConsumerState.newlyOpenedPathsThisTurn.clear()
                         // Group by order type to enforce turn step execution order
                         val blockOrders = orders.filter(o => o.orderType == "BLOCK_PATH" || o.orderType == "SEARCH_PATH")
                         val reinforceOrders = orders.filter(o => o.orderType == "REINFORCE_REGION" || o.orderType == "DEPLOY_NAZGUL")
@@ -166,9 +167,11 @@ object OrderConsumer {
                                 val pathId = state.route(state.routeIdx)
                                 val pathState = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.GetState(ref))(3.seconds), 3.seconds)
                                 
-                                if (pathState.status != "BLOCKED") {
+                                val isShadowUnit = allUnits(state.id).side == rotr.models.Shadow
+                                if (pathState.status != "BLOCKED" || isShadowUnit) {
                                     val nextRegion = resolveDestination(state.region, pathId)
-                                    sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.AdvanceRoute(pathState.status, nextRegion, system.ignoreRef)
+                                    val effectiveStatus = if (isShadowUnit && pathState.status == "BLOCKED") "OPEN" else pathState.status
+                                    sharding.entityRefFor(UnitActor.TypeKey, state.id) ! UnitActor.AdvanceRoute(effectiveStatus, nextRegion, system.ignoreRef)
                                     
                                     val schemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [
                                       {"name": "unitId", "type": "string"},
@@ -183,7 +186,7 @@ object OrderConsumer {
                                     if (allUnits(state.id).unitClass == "FellowshipGuard") {
                                         OrderConsumerState.guardLocations += (state.id -> nextRegion)
                                     }
-                                    if (allUnits(state.id).unitClass == "Nazgul" || allUnits(state.id).unitClass == "WitchKing") {
+                                    if (allUnits(state.id).unitClass == "Nazgul") {
                                         OrderConsumerState.nazgulBlockedPaths.find(_._1 == state.id).foreach { case (nid, pId) =>
                                             val pEndpoints = pId.split("-to-").toSet
                                             if (!pEndpoints.contains(nextRegion)) {
@@ -295,7 +298,7 @@ object OrderConsumer {
                                 val defenderLBonus = if (defenderLeadership && otherDefendingAllies.nonEmpty) 1 else 0
 
                                 val fortBonus = if (regionState.fortified) 2 else 0
-                                val terrainBonus = if (attackerConf.unitClass == "Nazgul" || attackerConf.unitClass == "WitchKing") 0 else regionState.terrainBonus
+                                val terrainBonus = if (attackerConf.unitClass == "Nazgul") 0 else regionState.terrainBonus
                                 
                                 val (attackerWon, damage) = rotr.models.CombatSystem.resolveCombat(
                                     attackerPowerRaw = attackerState.strength,
@@ -379,7 +382,7 @@ object OrderConsumer {
                         if (OrderConsumerState.currentTurn > 3) {
                             val rbStateCurrent = Await.result(sharding.entityRefFor(RingBearerActor.TypeKey, "singleton").ask(ref => RingBearerActor.GetState(ref))(3.seconds), 3.seconds)
                             
-                            val activeNazguls = unitStates.filter(u => (allUnits(u.id).unitClass == "Nazgul" || allUnits(u.id).unitClass == "WitchKing") && u.status == "ACTIVE")
+                            val activeNazguls = unitStates.filter(u => allUnits(u.id).unitClass == "Nazgul" && u.status == "ACTIVE")
                             val sauron = unitStates.find(u => allUnits(u.id).unitClass == "Maia" && allUnits(u.id).side == rotr.models.Shadow && allUnits(u.id).indestructible && u.status == "ACTIVE" && u.region == "mordor")
                             val sauronBonus = if (sauron.isDefined) 1 else 0
                             
@@ -419,20 +422,24 @@ object OrderConsumer {
                         }
                         val knownPaths = rotr.models.GameMap.paths.map(p => s"${p._1}-to-${p._2}")
                         val decrementFutures = knownPaths.map { p =>
-                            val blockerPresent = OrderConsumerState.nazgulBlockedPaths.exists(_._2 == p)
-                            sharding.entityRefFor(PathActor.TypeKey, p)
-                              .ask[PathActor.Confirmation](ref => PathActor.DecrementTempTimer(blockerPresent, ref))(5.seconds)
-                              .map {
-                                  case PathActor.Accepted(msg) if msg.startsWith("Reverted to") =>
-                                      val nextStatus = msg.replace("Reverted to ", "")
-                                      val psSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
-                                      val psRecord = new org.apache.avro.generic.GenericData.Record(psSchema)
-                                      psRecord.put("pathId", p)
-                                      psRecord.put("status", nextStatus)
-                                      EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
-                                  case _ =>
-                                      ()
-                              }
+                            if (OrderConsumerState.newlyOpenedPathsThisTurn.contains(p)) {
+                                Future.successful(())
+                            } else {
+                                val blockerPresent = OrderConsumerState.nazgulBlockedPaths.exists(_._2 == p)
+                                sharding.entityRefFor(PathActor.TypeKey, p)
+                                  .ask[PathActor.Confirmation](ref => PathActor.DecrementTempTimer(blockerPresent, ref))(5.seconds)
+                                  .map {
+                                      case PathActor.Accepted(msg) if msg.startsWith("Reverted to") =>
+                                          val nextStatus = msg.replace("Reverted to ", "")
+                                          val psSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
+                                          val psRecord = new org.apache.avro.generic.GenericData.Record(psSchema)
+                                          psRecord.put("pathId", p)
+                                          psRecord.put("status", nextStatus)
+                                          EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
+                                      case _ =>
+                                          ()
+                                  }
+                            }
                         }
                         Await.result(Future.sequence(decrementFutures), 10.seconds)
 
@@ -477,7 +484,7 @@ object OrderConsumer {
       val unitId = order.unitId
 
       val isGuard = unitConf.unitClass == "FellowshipGuard"
-      val isNazgul = unitConf.unitClass == "Nazgul" || unitConf.unitClass == "WitchKing"
+      val isNazgul = unitConf.unitClass == "Nazgul"
       val isUruk = unitConf.unitClass == "UrukHaiLegion"
       val isSaruman = unitConf.maia && unitConf.side == rotr.models.Shadow
       val isFrodo = unitConf.unitClass == "RingBearer"
@@ -570,6 +577,7 @@ object OrderConsumer {
                             val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbility(rotr.models.FreePeoples, ref)), 3.seconds)
                             reply match {
                                 case PathActor.Accepted(_) =>
+                                    OrderConsumerState.newlyOpenedPathsThisTurn += pathId
                                     sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(3, system.ignoreRef)
                                     val psRecord = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(psSchemaStr))
                                     psRecord.put("pathId", pathId)
@@ -608,7 +616,7 @@ object OrderConsumer {
             }
             
             if (isNazgul && guardPresent) {
-                system.log.info(s"Nazgul block failed: FellowshipGuard is present at one of the endpoints of $pathId")
+                system.log.warn(s"--- BLOK ENGELLENDİ --- Nazgul block failed: FellowshipGuard (Legolas/Gimli/Aragorn) is present at one of the endpoints of path: $pathId")
             } else {
                 if (isNazgul) {
                     OrderConsumerState.nazgulBlockedPaths += (unitId -> pathId)
@@ -639,4 +647,5 @@ object OrderConsumerState {
   var isengardDestroyed: Boolean = false
   var nazgulBlockedPaths: scala.collection.mutable.Map[String, String] = scala.collection.mutable.Map()
   var endedPlayers: scala.collection.mutable.Set[String] = scala.collection.mutable.Set()
+  val newlyOpenedPathsThisTurn: scala.collection.mutable.Set[String] = scala.collection.mutable.Set()
 }

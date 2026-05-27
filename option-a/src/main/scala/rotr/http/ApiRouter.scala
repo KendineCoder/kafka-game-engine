@@ -135,20 +135,20 @@ object ApiRouter {
                                   payloadToSave = spray.json.JsArray(normalized.map(spray.json.JsString(_)).toVector).compactPrint
                               }
                           case "BLOCK_PATH" | "SEARCH_PATH" =>
-                              val pathId = payloadStr.replace("\"", "")
-                              val pathParts = pathId.split("-to-", 2)
-                              val unitRegion = unitStateOpt.get.region
-                              val unitAtEndpoint = pathParts.length == 2 && (pathParts(0) == unitRegion || pathParts(1) == unitRegion)
-                              system.log.info(s"BLOCK_PATH/SEARCH_PATH validation: unitId=${req.unitId}, pathId=$pathId, unitRegion=$unitRegion, pathParts=${pathParts.mkString(",")}, unitAtEndpoint=$unitAtEndpoint")
-                              if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
-                                  system.log.error(s"INVALID_PATH: pathId=$pathId not found in GameMap.paths")
-                                  errorOpt = Some("INVALID_PATH")
-                              } else if (!unitAtEndpoint) {
-                                  system.log.error(s"UNIT_NOT_ADJACENT: unitRegion=$unitRegion not at endpoint of pathId=$pathId")
-                                  errorOpt = Some("UNIT_NOT_ADJACENT")
-                              } else {
-                                  payloadToSave = s""""${normalizePathId(pathId)}""""
-                              }
+                               val pathId = payloadStr.replace("\"", "")
+                               val pathParts = pathId.split("-to-", 2)
+                               val unitRegion = unitStateOpt.get.region
+                               val unitAtEndpoint = pathParts.length == 2 && (pathParts(0) == unitRegion || pathParts(1) == unitRegion)
+                               system.log.info(s"BLOCK_PATH/SEARCH_PATH validation: unitId=${req.unitId}, pathId=$pathId, unitRegion=$unitRegion, pathParts=${pathParts.mkString(",")}, unitAtEndpoint=$unitAtEndpoint")
+                               if (!rotr.models.GameMap.paths.exists(pt => s"${pt._1}-to-${pt._2}" == pathId || s"${pt._2}-to-${pt._1}" == pathId)) {
+                                   system.log.error(s"INVALID_PATH: pathId=$pathId not found in GameMap.paths")
+                                   errorOpt = Some("INVALID_PATH")
+                               } else if (!unitAtEndpoint) {
+                                   system.log.error(s"UNIT_NOT_ADJACENT: unitRegion=$unitRegion not at endpoint of pathId=$pathId")
+                                   errorOpt = Some("UNIT_NOT_ADJACENT")
+                               } else {
+                                   payloadToSave = s""""${normalizePathId(pathId)}""""
+                               }
                           case "MAIA_ABILITY" =>
                               val pathId = payloadStr.replace("\"", "")
                               val maiaPathParts = pathId.split("-to-", 2)

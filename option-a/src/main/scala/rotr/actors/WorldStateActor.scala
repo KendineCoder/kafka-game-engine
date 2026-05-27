@@ -73,11 +73,11 @@ object WorldStateActor {
         var isExposed = rbState.exposed
         if (turn >= 4) {
            val sauronActiveInMordor = shadowStates.exists { case (uConf, uState) =>
-             uConf.unitClass == "Maia" && uConf.side == rotr.models.Shadow && uConf.indestructible && uState.status == "ACTIVE" && uState.region == "mordor"
+             uConf.maia && uConf.side == rotr.models.Shadow && uConf.indestructible && uState.status == "ACTIVE" && uState.region == "mordor"
            }
            val rangeBonus = if (sauronActiveInMordor) 1 else 0
 
-           val nazguls = shadowStates.filter(s => s._1.unitClass == "Nazgul" || s._1.unitClass == "WitchKing")
+           val nazguls = shadowStates.filter(s => s._1.detectionRange > 0)
            val detectedBy = nazguls.find { case (uConf, uState) =>
              rotr.models.GameMap.distance(uState.region, rbState.trueRegion) <= (uConf.detectionRange + rangeBonus)
            }
@@ -98,7 +98,7 @@ object WorldStateActor {
         val isRbInMountDoom = rbState.trueRegion == "mount-doom"
         val noShadowInMountDoom = !shadowStates.exists(_._2.region == "mount-doom")
         val nazgulInSameRegion = shadowStates.exists { case (uConf, uState) =>
-           (uConf.unitClass == "Nazgul" || uConf.unitClass == "WitchKing") && uState.region == rbState.trueRegion
+           uConf.detectionRange > 0 && uState.region == rbState.trueRegion
         }
 
         var gameOverMsg: Option[GameOver] = None
