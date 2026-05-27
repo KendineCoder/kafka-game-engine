@@ -62,19 +62,17 @@ Bu konuşma metni, projenizin 15 dakikalık video sunumunu veya canlı demosunu 
 > *"Canlı gösterimizin ikinci senaryosunda, tek bir `MAIA_ABILITY` emir yapısının konfigürasyona bağlı olarak Gandalf ve Saruman üzerinde nasıl farklı davrandığını ve dinamik yol engelleme mekanizmalarını göstereceğiz.*
 >Öncelikle gandalfı assign route ile RIVENDELL'den Osgilath'a götürüyoruz test için.
 > *Sonrasında sağ taraftaki Gölge oyuncusuyla `nazgul-2` birimini seçiyorum. Emir olarak **'BLOCK_PATH'** seçip `Minas morgul - osgilath` yolunu hedefliyorum ve **Submit Order** deyip turu sonlandırıyorum.*
->
-> *Gördüğünüz gibi, harita üzerinde `Minas morgul - osgilath` yolu kırmızı kesikli bir çizgiye dönüşerek tamamen **BLOCKED (Bloklu)** durumuna geçti.*
->
-> *Şimdi sol tarafta `gandalf` birimimizi seçiyorum. Emir olarak **'MAIA_ABILITY'** seçip bu tıkalı `Minas morgul - osgilath` yolunu hedefliyorum. **Submit Order** deyip turu sonlandırıyorum.*
+>Ve gandalf osgilatha ulaşana denk turları geçiyorum*
+> *Gördüğünüz gibi, harita üzerinde `Minas morgul - osgilath` yolu kırmızı bir çizgiye dönüşerek tamamen **BLOCKED (Bloklu)** durumuna geçti.*
+> *Şimdi sol tarafta `gandalf` birimimizi seçiyorum. Emir olarak **'MAIA_ABILITY'** seçip bu tıkalı `Minas morgul - osgilath` yolunu hedefliyorum. **Submit Order** deyip turu sonlandırıyorum. 
 >
 > *Haritada yolun rengi anında **maviye (TEMPORARILY_OPEN)** döndü. Artık Frodo bu yolu güvenle kullanabilir. Gandalf'ın açtığı bu yol kurallara göre tam olarak 2 tur boyunca açık kalacaktır.*
 >
-> *Göstermek adına turları 2 kez boş olarak sonlandırıyorum. 2 turun sonunda yolun otomatik olarak tekrar eski bloklu durumuna, yani kırmızı kesikli çizgiye döndüğünü haritada canlı olarak görüyoruz."*
+> *Göstermek adına turları 2 kez boş olarak sonlandırıyorum. 2 turun sonunda yolun otomatik olarak tekrar eski bloklu durumuna, yani kırmızı çizgiye döndüğünü haritada canlı olarak görüyoruz."*
 
 > **[SARUMAN YOZLAŞTIRMA]**
 > *"Şimdi Saruman'ın yozlaştırma yeteneğini görelim. Sağ pencerede `saruman` birimini seçiyorum. **'MAIA_ABILITY'** emriyle `fords-of-isen-to-isengrad` yolunu hedefleyip **Submit Order** diyorum ve turu sonlandırıyorum.*
 >
-> *Event Log ekranına `PathCorrupted` uyarısı düşüyor ve bu yol kalıcı olarak yozlaşıyor. Artık Gandalf dahil hiçbir güç bu yolu tekrar temizleyemez. Frodo bu yoldan geçerse otomatik olarak açığa çıkacaktır."*
 
 > **[FELLOWSHIP GUARD BLOK ENGELLEME]**
 > 
