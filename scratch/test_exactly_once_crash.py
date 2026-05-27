@@ -22,7 +22,13 @@ def get_current_state():
 def main():
     print("=== STARTING AUTOMATED SCENARIO 3 FAULT-TOLERANCE & EXACTLY-ONCE TEST ===")
     
-    # 1. Start a clean game
+    # 1. Ensure all docker containers are up and running
+    print("Ensuring all docker containers are up and running...")
+    subprocess.run(["docker", "compose", "up", "-d"])
+    print("Waiting 5 seconds for systems to settle...")
+    time.sleep(5)
+    
+    # 2. Start a clean game
     print("Resetting game to clean state...")
     try:
         r = requests.post('http://localhost:8080/game/start', json={'mode': 'HVH'}, timeout=2.0)
@@ -174,9 +180,11 @@ def main():
         "--from-beginning",
         "--timeout-ms", "5000"
     ]
-    result = subprocess.run(kafka_cmd, capture_output=True, text=True)
+    # Do NOT use text=True to prevent UnicodeDecodeError on Windows encoding settings!
+    result = subprocess.run(kafka_cmd, capture_output=True)
     
-    lines = result.stdout.strip().split("\n")
+    stdout_decoded = result.stdout.decode('utf-8', errors='ignore') if result.stdout else ""
+    lines = stdout_decoded.strip().split("\n")
     game_over_events = [line for line in lines if "GameOver" in line]
     
     print("\n=== KAFKA BROADCAST EVENTS ===")
