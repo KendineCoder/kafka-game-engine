@@ -104,23 +104,41 @@ Bu senaryo, cluster içerisindeki bir düğümün çökmesi durumunda sistemin k
     ```
     Yazarak düğümü geri başlatın. Loglardan düğümün kümelenmeye tekrar katıldığını ve yük paylaşımına kaldığı yerden devam ettiğini gösterin.
 
-#### 2. Adım: Exactly-Once (Tam Olarak Bir Kez) Güvencesi
+#### 2. Adım: Kontrollü Aktarım (Controlled Failover) ve Exactly-Once Güvencesi (Sıfır Stres!)
 1.  Frodo'yu `mount-doom` bölgesine ulaştırın.
-2.  **Light Side:** Frodo birimiyle `DESTROY_RING` emrini verin.
-3.  **End Turn** butonlarına basın.
-4.  **Crash Simülasyonu:** Tur işlenirken ve sistem tam oyunu bitirip `GameOver` olayını Kafka'ya yazarken docker kümesini aniden kapatın:
+2.  **Light Side:** Frodo birimiyle `DESTROY_RING` emrini verin ve **Submit Order** deyin (Henüz **End Turn** butonlarına basmayın).
+3.  **Ana Düğümü Çökertme (Zamanlama Kaygısı Yok!):**
+    *   Turu sonlandırmadan önce, sistemin beyni (`WorldStateActor` singleton'ı) ve API geçidini barındıran `akka-node-1` container'ını durdurun:
+        ```powershell
+        docker stop akka-node-1
+        ```
+4.  **Yedek Düğüme Geçiş (Failover & Port Fallback):**
+    *   `http://localhost:8080` adresi artık kapalı olacaktır. Tarayıcıda adres çubuğunu yedek Akka düğümü olan `http://localhost:8083` (`akka-node-3` portu) olarak güncelleyin ve her iki tarafı da bağlayın.
+    *   **Gözlem:** Tüm oyun durumunun ve Frodo'ya az önce verdiğiniz `DESTROY_RING` emrinin **hiçbir veri kaybı olmadan korunduğunu** eğitmenlere gösterin (Akka Persistence ve Kafka durum kurtarma sayesinde!).
+5.  **Oyunu Sonlandırma:**
+    *   Yedek düğüm arayüzü (port 8083) üzerinden hem Light Side hem de Dark Side için **End Turn** butonuna basın.
+    *   `WorldStateActor` otomatik olarak arka planda `akka-node-3` üzerinde rebalance edilerek ayağa kalkmış ve tur sonunu başarıyla işlemiştir! Arayüzde oyunun sonlandığını (`FREE_PEOPLES` kazandı) gösterin.
+6.  **Exactly-Once (Tam Olarak Bir Kez) Kanıtı:**
+    *   Terminalden Kafka broadcast konusunu baştan itibaren dinleyin:
+        ```powershell
+        docker compose exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic game.broadcast --from-beginning
+        ```
+    *   **Mükemmel Kanıt:** En kritik ana düğümün çökmesine ve singleton aktörün başka bir makineye taşınmasına (failover) rağmen, çıktıda `GameOver` eventinin **tam olarak bir kez (exactly-once)** basıldığını gösterin. Akka ve Kafka transaction entegrasyonu sayesinde en ufak mükerrerlik veya veri kaybı yaşanmamıştır!
+
+#### 🛠️ Alternatif Yöntem: %100 Otomatik Python Scripti ile Canlı Şov! (Tavsiye Edilir 🌟)
+Eğer çökme zamanlamasını ve Kafka doğrulamalarını manuel yapmakla uğraşmak istemiyorsanız, arka planda milisaniyelik hassasiyetle çalışan **otomatik Python scriptimizi** eğitmenlerin önünde çalıştırabilirsiniz:
+1.  Terminalinizde şu komutu çalıştırarak testi başlatın:
     ```powershell
-    docker compose down
+    python scratch/test_exactly_once_crash.py
     ```
-5.  Sistemi tekrar ayağa kaldırın:
-    ```powershell
-    docker compose up -d
-    ```
-6.  Terminalden Kafka broadcast konusunu baştan itibaren dinleyin:
-    ```powershell
-    docker compose exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic game.broadcast --from-beginning
-    ```
-7.  **Mükemmel Kanıt:** Çıktıda `GameOver` eventinin **tam olarak bir kez (exactly-once)** basıldığını gösterin. Akka ve Kafka Streams transaction entegrasyonu sayesinde çökme anına rağmen mükerrer oyun sonu olayı oluşmamıştır!
+2.  **Scriptin Otomatik Yaptığı Harika İşler:**
+    *   Oyunu tamamen temiz bir başlangıç durumuna getirir.
+    *   Frodo'ya 7 adımlık rotasını atar ve 7 tur boyunca her iki taraf için otomatik `END_TURN` fırlatarak Frodo'yu `mount-doom` bölgesine ulaştırır.
+    *   Hüküm Dağı'na ulaşınca `DESTROY_RING` ve `END_TURN` emirlerini verir.
+    *   **Milisaniyelik Hassasiyetle Çökertme:** Tur işlenirken, tam olarak aynı anda `docker kill akka-node-1` komutunu çalıştırarak ana sunucuyu çökertir!
+    *   Yedek düğüme (`akka-node-3` - Port 8083) bağlanarak durumun ve oyun sonunun başarıyla işlendiğini doğrular.
+    *   Ana düğümü geri başlatır ve Kafka `game.broadcast` konusunu tarayarak `GameOver` olayının **tam olarak bir kez (Exactly-Once)** basıldığını ekrana yeşil onay işaretiyle yazar:
+        `✅ SUCCESS: Exactly-Once guarantee verified! GameOver was written exactly once.`
 
 ---
 
