@@ -18,11 +18,11 @@ Bu konuşma metni, projenizin 15 dakikalık video sunumunu veya canlı demosunu 
 > **[BAŞLANGIÇ DURUMU DOĞRULAMASI]**
 > *"Şu anda oyunumuz Tur 0'da yani başlangıç durumunda. Sol tarafta Özgür Halklar (Free Peoples), sağ tarafta ise Gölge Güçleri (Shadow) arayüzünü görüyorsunuz. Her iki pencerede de **'Connect to Game'** butonuna tıklıyorum.*
 >
-> *(Sol pencereyi göstererek)* *Özgür Halklar tarafında Yüzük Taşıyıcısı Frodo'nun haritada yeşil bir halka ile `the-shire` bölgesinde başladığını net bir şekilde görebiliyoruz.*
+> *(Sol pencereyi göstererek)* *Özgür Halklar tarafında Yüzük Taşıyıcısı Frodo'nun haritada `the-shire` bölgesinde başladığını net bir şekilde görebiliyoruz.*
 >
 > *(Sağ pencereyi göstererek)* *Ancak Gölge Güçleri tarafına baktığımızda, Frodo'nun konumu tamamen gizlenmiştir ve haritada hiçbir simge görünmemektedir. Bu, oyun kurallarının gerektirdiği en temel gizlilik kuralıdır.*
 >
-> *Şimdi bu durumun sadece görsel bir hile olmadığını, ağ seviyesinde de korunduğunu kanıtlayalım. Sağ pencerede F12 Geliştirici araçlarını açıp doğrudan durum API endpoint'imize bir `GET` isteği atıyorum: `http://localhost:8080/game/state?side=SHADOW`.*
+> *Şimdi bu durumun sadece görsel bir hile olmadığını, ağ seviyesinde de korunduğunu kanıtlayalım. API endpoint'imize bir `GET` isteği atıyorum: `http://localhost:8080/game/state?side=SHADOW`.*
 >
 > *Dönen JSON yanıtına baktığımızda, `ring-bearer.currentRegion` bilgisinin boş dize (`""`) olarak geldiğini görüyoruz. Yani Frodo'nun gerçek konumu olan `the-shire` bilgisi, API katmanımızda filtreleme kuralları ile maskelenerek Gölge tarafına ağ trafiği dinlense dahi asla sızdırılmamaktadır."*
 
@@ -44,7 +44,7 @@ Bu konuşma metni, projenizin 15 dakikalık video sunumunu veya canlı demosunu 
 >
 > *Mesafe 1 <= 3 olduğu için Frodo tespit edildi!*
 >
-> *Ekranda gördüğünüz gibi, sağ taraftaki Gölge Güçleri'nin Event Log ekranına `RingBearerDetected` uyarısı düştü ve haritada `weathertop` bölgesinde Frodo'nun simgesi kırmızı bir ünlemle aniden görünür hale geldi.*
+> *Ekranda gördüğünüz gibi, sağ taraftaki Gölge Güçleri'nin Event Log ekranına `RingBearerDetected` uyarısı düştü ve haritada `weathertop` bölgesinde Frodo'nun simgesi aniden görünür hale geldi.*
 >
 > *Sol taraftaki Özgür Halklar ise bu tespitten tamamen habersizdir. API katmanımız, bilgi asimetrisini korumak amacıyla bu tespit olayını yalnızca Gölge tarafına özel SSE kanalından (`game.ring.detection`) beslemiştir."*
 
