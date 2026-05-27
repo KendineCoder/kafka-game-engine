@@ -146,6 +146,8 @@ object ApiRouter {
                               } else if (!unitAtEndpoint) {
                                   system.log.error(s"UNIT_NOT_ADJACENT: unitRegion=$unitRegion not at endpoint of pathId=$pathId")
                                   errorOpt = Some("UNIT_NOT_ADJACENT")
+                              } else {
+                                  payloadToSave = s""""${normalizePathId(pathId)}""""
                               }
                           case "MAIA_ABILITY" =>
                               val pathId = payloadStr.replace("\"", "")
@@ -166,6 +168,8 @@ object ApiRouter {
                               } else if (unitConfOpt.get.id == "saruman" && rotr.kafka.OrderConsumerState.isengardDestroyed) {
                                   system.log.error(s"MAIA_DISABLED: Saruman ability disabled because Isengard is destroyed")
                                   errorOpt = Some("MAIA_DISABLED")
+                              } else {
+                                  payloadToSave = s""""${normalizePathId(pathId)}""""
                               }
                           case "ATTACK_REGION" =>
                               val targetRegion = payloadStr.replace("\"", "")

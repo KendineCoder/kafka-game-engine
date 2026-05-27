@@ -1,4 +1,14 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // Record original path styles (color, width, dasharray) to preserve them when status changes
+    const originalPathStyles = {};
+    document.querySelectorAll('line[id^="path-"]').forEach(line => {
+        originalPathStyles[line.id] = {
+            stroke: line.getAttribute('stroke') || '#888',
+            width: line.getAttribute('stroke-width') || '3',
+            dash: line.getAttribute('stroke-dasharray') || null
+        };
+    });
+
     const startBtn = document.getElementById('start-btn');
     const orderForm = document.getElementById('order-form');
     const playerSideSelect = document.getElementById('player-side');
@@ -630,12 +640,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (!lineEl) return;
 
+        const original = originalPathStyles[lineEl.id] || { stroke: '#888', width: '3', dash: null };
+
         const colorMap = {
-            'BLOCKED':          { stroke: '#e74c3c', width: '5', dash: 'none' },
+            'BLOCKED':          { stroke: '#e74c3c', width: '5', dash: original.dash || 'none' },
             'TEMPORARILY_OPEN': { stroke: '#3498db', width: '5', dash: '6,3' },
             'THREATENED':       { stroke: '#f39c12', width: '4', dash: '4,4' },
             'CORRUPTED':        { stroke: '#8e44ad', width: '5', dash: '4,2' },
-            'OPEN':             { stroke: '#888',    width: '3', dash: null  }
+            'OPEN':             { stroke: original.stroke, width: original.width, dash: original.dash }
         };
 
         const style = colorMap[status] || colorMap['OPEN'];
@@ -643,7 +655,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lineEl.setAttribute('stroke-width', style.width);
         if (style.dash && style.dash !== 'none') {
             lineEl.setAttribute('stroke-dasharray', style.dash);
-        } else if (status === 'OPEN') {
+        } else {
             lineEl.removeAttribute('stroke-dasharray');
         }
     }

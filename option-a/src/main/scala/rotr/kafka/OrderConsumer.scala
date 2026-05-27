@@ -16,6 +16,12 @@ import rotr.models.TurnOrder
 
 object OrderConsumer {
 
+  def normalizePathId(pid: String): String = {
+    rotr.models.GameMap.paths.find(pt => s"${pt._1}-to-${pt._2}" == pid || s"${pt._2}-to-${pt._1}" == pid)
+      .map(pt => s"${pt._1}-to-${pt._2}")
+      .getOrElse(pid)
+  }
+
   def start(schemaRegistryUrl: String, bootstrapServers: String, allUnits: Map[String, rotr.models.UnitConfig])(implicit system: ActorSystem[_]): Future[akka.Done] = {
     val deserializer = new KafkaAvroDeserializer()
     deserializer.configure(
@@ -92,6 +98,12 @@ object OrderConsumer {
                                 sharding.entityRefFor(PathActor.TypeKey, pId) ! PathActor.ClearPath(system.ignoreRef)
                                 OrderConsumerState.nazgulBlockedPaths -= nid
                                 system.log.info(s"Nazgul $nid is no longer active or at path $pId endpoints. Path is unblocked.")
+                                // Broadcast path unblocked
+                                val psSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
+                                val psRecord = new org.apache.avro.generic.GenericData.Record(psSchema)
+                                psRecord.put("pathId", pId)
+                                psRecord.put("status", "OPEN")
+                                EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
                             }
                         }
 
@@ -99,7 +111,7 @@ object OrderConsumer {
                         blockOrders.foreach(processOrder(_, allUnits, sharding, system, unitStates))
                         
                         // Check newly blocked paths for RouteCompromised
-                        val newlyBlocked = blockOrders.filter(_.orderType == "BLOCK_PATH").map(_.payload.replace("\"", ""))
+                        val newlyBlocked = blockOrders.filter(_.orderType == "BLOCK_PATH").map(o => normalizePathId(o.payload.replace("\"", "")))
                         val compromisedUnits = scala.collection.mutable.Set[String]()
                         newlyBlocked.foreach { path =>
                             unitStates.foreach { u =>
@@ -178,6 +190,11 @@ object OrderConsumer {
                                                 sharding.entityRefFor(PathActor.TypeKey, pId) ! PathActor.ClearPath(system.ignoreRef)
                                                 OrderConsumerState.nazgulBlockedPaths -= nid
                                                 system.log.info(s"Nazgul $nid left path $pId endpoints, path is unblocked.")
+                                                val clrSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
+                                                val clrRecord = new org.apache.avro.generic.GenericData.Record(clrSchema)
+                                                clrRecord.put("pathId", pId)
+                                                clrRecord.put("status", "OPEN")
+                                                EventProducer.publish("game.broadcast", "PathStatusChanged", clrRecord)
                                             }
                                         }
                                     }
@@ -401,9 +418,23 @@ object OrderConsumer {
                             sharding.entityRefFor(rotr.actors.RegionActor.TypeKey, r) ! rotr.actors.RegionActor.DecrementFortify(system.ignoreRef)
                         }
                         val knownPaths = rotr.models.GameMap.paths.map(p => s"${p._1}-to-${p._2}")
-                        knownPaths.foreach { p =>
-                            sharding.entityRefFor(PathActor.TypeKey, p) ! PathActor.DecrementTempTimer(blockerPresent = false, system.ignoreRef)
+                        val decrementFutures = knownPaths.map { p =>
+                            val blockerPresent = OrderConsumerState.nazgulBlockedPaths.exists(_._2 == p)
+                            sharding.entityRefFor(PathActor.TypeKey, p)
+                              .ask[PathActor.Confirmation](ref => PathActor.DecrementTempTimer(blockerPresent, ref))(5.seconds)
+                              .map {
+                                  case PathActor.Accepted(msg) if msg.startsWith("Reverted to") =>
+                                      val nextStatus = msg.replace("Reverted to ", "")
+                                      val psSchema = new org.apache.avro.Schema.Parser().parse("""{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}""")
+                                      val psRecord = new org.apache.avro.generic.GenericData.Record(psSchema)
+                                      psRecord.put("pathId", p)
+                                      psRecord.put("status", nextStatus)
+                                      EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
+                                  case _ =>
+                                      ()
+                              }
                         }
+                        Await.result(Future.sequence(decrementFutures), 10.seconds)
 
                         // Step 12 & 13: WorldStateActor Turn processing
                         try {
@@ -492,11 +523,19 @@ object OrderConsumer {
       } else if (orderType == "DEPLOY_NAZGUL" && isNazgul) {
           val region = payload.replace("\"", "")
           sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.MoveUnit(region, system.ignoreRef)
+          // Broadcast so the UI icon updates immediately
+          val mvSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "UnitMoved", "fields": [{"name": "unitId", "type": "string"}, {"name": "toRegion", "type": "string"}]}"""
+          val mvSchema = new org.apache.avro.Schema.Parser().parse(mvSchemaStr)
+          val mvRecord = new org.apache.avro.generic.GenericData.Record(mvSchema)
+          mvRecord.put("unitId", unitId)
+          mvRecord.put("toRegion", region)
+          implicit val sys: akka.actor.typed.ActorSystem[_] = system
+          EventProducer.publish("game.broadcast", "UnitMoved", mvRecord)
       } else if (orderType == "FORTIFY_REGION") {
           val region = payload.replace("\"", "")
           sharding.entityRefFor(rotr.actors.RegionActor.TypeKey, region) ! rotr.actors.RegionActor.Fortify(system.ignoreRef)
       } else if (orderType == "SEARCH_PATH") {
-          val pathId = payload.replace("\"", "")
+          val pathId = normalizePathId(payload.replace("\"", ""))
           sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.SearchPath(system.ignoreRef)
       } else if (orderType == "ATTACK_REGION") {
           val region = payload.replace("\"", "")
@@ -507,7 +546,7 @@ object OrderConsumer {
           }
 
       } else if (orderType == "MAIA_ABILITY") {
-            val pathId = payload.replace("\"", "")
+            val pathId = normalizePathId(payload.replace("\"", ""))
             if (unitConf.maia) {
                 import akka.util.Timeout
                 import scala.concurrent.duration._
@@ -516,18 +555,26 @@ object OrderConsumer {
                 import scala.concurrent.Await
                 
                 val unitState = Await.result(sharding.entityRefFor(UnitActor.TypeKey, unitId).ask(ref => UnitActor.GetState(ref)), 3.seconds)
+                val pathEndpoints = pathId.split("-to-", 2)
+                val unitAtEndpoint = pathEndpoints.length == 2 && (pathEndpoints(0) == unitState.region || pathEndpoints(1) == unitState.region)
                 
                 if (unitState.cooldown > 0) {
                     system.log.info(s"Maia Ability failed: $unitId is on cooldown.")
-                } else if (!pathId.contains(unitState.region)) {
-                    system.log.info(s"Maia Ability failed: $unitId must be at an endpoint.")
+                } else if (!unitAtEndpoint) {
+                    system.log.info(s"Maia Ability failed: $unitId must be at an endpoint of the path.")
                 } else {
+                    implicit val sys: akka.actor.typed.ActorSystem[_] = system
+                    val psSchemaStr = """{"namespace": "rotr.events", "type": "record", "name": "PathStatusChanged", "fields": [{"name": "pathId", "type": "string"}, {"name": "status", "type": "string"}]}"""
                     unitConf.side match {
                         case rotr.models.FreePeoples =>
                             val reply = Await.result(sharding.entityRefFor(PathActor.TypeKey, pathId).ask(ref => PathActor.MaiaAbility(rotr.models.FreePeoples, ref)), 3.seconds)
                             reply match {
                                 case PathActor.Accepted(_) =>
                                     sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(3, system.ignoreRef)
+                                    val psRecord = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(psSchemaStr))
+                                    psRecord.put("pathId", pathId)
+                                    psRecord.put("status", "TEMPORARILY_OPEN")
+                                    EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
                                 case _ =>
                             }
                         case rotr.models.Shadow =>
@@ -540,6 +587,10 @@ object OrderConsumer {
                                 reply match {
                                     case PathActor.Accepted(_) =>
                                         sharding.entityRefFor(UnitActor.TypeKey, unitId) ! UnitActor.SetCooldown(2, system.ignoreRef)
+                                        val psRecord = new org.apache.avro.generic.GenericData.Record(new org.apache.avro.Schema.Parser().parse(psSchemaStr))
+                                        psRecord.put("pathId", pathId)
+                                        psRecord.put("status", "CORRUPTED")
+                                        EventProducer.publish("game.broadcast", "PathStatusChanged", psRecord)
                                     case _ =>
                                 }
                             }
@@ -548,7 +599,7 @@ object OrderConsumer {
                 }
             }
       } else if (orderType == "BLOCK_PATH") {
-            val pathId = payload.replace("\"", "")
+            val pathId = normalizePathId(payload.replace("\"", ""))
             val pathEndpoints = pathId.split("-to-").toSet
             
             // Check if any active FellowshipGuard is present at either endpoint of the path using real-time unitStates
@@ -575,7 +626,7 @@ object OrderConsumer {
       } else if (orderType == "DESTROY_RING") {
           sharding.entityRefFor(WorldStateActor.TypeKey, "singleton") ! WorldStateActor.DestroyRing(system.ignoreRef)
       } else if (orderType == "PROCESS_TURN") {
-          val pathId = payload.replace("\"", "")
+          val pathId = normalizePathId(payload.replace("\"", ""))
           sharding.entityRefFor(PathActor.TypeKey, pathId) ! PathActor.DecrementTempTimer(blockerPresent = true, system.ignoreRef)
       }
   }
