@@ -179,23 +179,23 @@ flowchart TD
     Start["[*]"] --> Active_Idle["ACTIVE: Idle State"]
     Start --> Active_Moving["ACTIVE: Moving State"]
     
-    Active_Idle -->|AssignRoute or RedirectUnit Command| Active_Moving
+    Active_Idle -->|"AssignRoute or RedirectUnit Command"| Active_Moving
     Active_Moving -->|"UnitMoved Event (Step Traversed)"| Active_Idle
     Active_Moving -->|"RouteBlocked Event (Movement Blocked)"| Active_Idle
     
-    Active_Idle -->|ApplyDamage: Strength <= 0 & respawns = true| RESPAWNING["RESPAWNING: Waiting State"]
-    Active_Moving -->|ApplyDamage: Strength <= 0 & respawns = true| RESPAWNING
+    Active_Idle -->|"ApplyDamage: Strength <= 0 & respawns = true"| RESPAWNING["RESPAWNING: Waiting State"]
+    Active_Moving -->|"ApplyDamage: Strength <= 0 & respawns = true"| RESPAWNING
     
-    Active_Idle -->|ApplyDamage: Strength <= 0 & respawns = false| DESTROYED["DESTROYED State"]
-    Active_Moving -->|ApplyDamage: Strength <= 0 & respawns = false| DESTROYED
+    Active_Idle -->|"ApplyDamage: Strength <= 0 & respawns = false"| DESTROYED["DESTROYED State"]
+    Active_Moving -->|"ApplyDamage: Strength <= 0 & respawns = false"| DESTROYED
     
-    Active_Idle -->|ApplyDamage: Strength <= 0 & indestructible = true| Active_Idle
-    Active_Moving -->|ApplyDamage: Strength <= 0 & indestructible = true| Active_Moving
+    Active_Idle -->|"ApplyDamage: Strength <= 0 & indestructible = true"| Active_Idle
+    Active_Moving -->|"ApplyDamage: Strength <= 0 & indestructible = true"| Active_Moving
     
-    RESPAWNING -->|DecrementRespawn: respawnTurns > 0| RESPAWNING
-    RESPAWNING -->|DecrementRespawn: respawnTurns == 0| Active_Idle
+    RESPAWNING -->|"DecrementRespawn: respawnTurns > 0"| RESPAWNING
+    RESPAWNING -->|"DecrementRespawn: respawnTurns == 0"| Active_Idle
     
-    RESPAWNING -->|Any Gameplay Command| CommandRejected["CommandRejected State"]
+    RESPAWNING -->|"Any Gameplay Command"| CommandRejected["CommandRejected State"]
     DESTROYED --> Final["[*]"]
 ```
 
@@ -209,22 +209,22 @@ The `PathActor` represents a connection between two regions. It holds the path s
 flowchart TD
     Start["[*]"] --> OPEN["OPEN State"]
     
-    OPEN -->|ThreatPath Command| THREATENED["THREATENED State"]
-    THREATENED -->|ClearPath Command| OPEN
+    OPEN -->|"ThreatPath Command"| THREATENED["THREATENED State"]
+    THREATENED -->|"ClearPath Command"| OPEN
     
-    OPEN -->|BlockPath Command| BLOCKED["BLOCKED State"]
-    THREATENED -->|BlockPath Command| BLOCKED
-    BLOCKED -->|ClearPath Command| OPEN
+    OPEN -->|"BlockPath Command"| BLOCKED["BLOCKED State"]
+    THREATENED -->|"BlockPath Command"| BLOCKED
+    BLOCKED -->|"ClearPath Command"| OPEN
     
-    BLOCKED -->|MaiaAbility Command (Gandalf)| TEMPORARILY_OPEN["TEMPORARILY_OPEN State"]
-    OPEN -->|MaiaAbility Command (Gandalf)| TEMPORARILY_OPEN
+    BLOCKED -->|"MaiaAbility Command (Gandalf)"| TEMPORARILY_OPEN["TEMPORARILY_OPEN State"]
+    OPEN -->|"MaiaAbility Command (Gandalf)"| TEMPORARILY_OPEN
     
-    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns > 0| TEMPORARILY_OPEN
-    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns == 0 & blocker present| BLOCKED
-    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns == 0 & blocker absent| OPEN
+    TEMPORARILY_OPEN -->|"DecrementTempTimer: tempOpenTurns > 0"| TEMPORARILY_OPEN
+    TEMPORARILY_OPEN -->|"DecrementTempTimer: tempOpenTurns == 0 & blocker present"| BLOCKED
+    TEMPORARILY_OPEN -->|"DecrementTempTimer: tempOpenTurns == 0 & blocker absent"| OPEN
     
-    any_state["Any State"] -->|SearchPath Command| any_state
-    any_state -->|MaiaAbility Command (Saruman)| any_state
+    any_state["Any State"] -->|"SearchPath Command"| any_state
+    any_state -->|"MaiaAbility Command (Saruman)"| any_state
 ```
 
 ---
