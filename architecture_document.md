@@ -1,6 +1,12 @@
 # Technical Architecture Document: Ring of the Middle Earth
 ## Option A: Akka Typed, Cluster Sharding, and Kafka Event Sourcing
 
+**Project Team:**
+- Osman Oguz Erol (05240000814)
+- Utkan Keser (05240000826)
+- Arda Cagan Keser (05240000811)
+- Shahram Saraeipour (05220001308)
+
 ---
 
 ## 1. System Diagram & Data Flow
@@ -11,43 +17,44 @@ The "Ring of the Middle Earth" engine is built on a highly decoupled, asynchrono
 
 ```mermaid
 flowchart TD
-    subgraph Client Tier
-        UI_LS[Light Side Browser UI]
-        UI_DS[Dark Side Browser UI]
+    subgraph Client_Tier ["Client Tier"]
+        UI_LS["Light Side Browser UI"]
+        UI_DS["Dark Side Browser UI"]
     end
 
-    subgraph API Routing Layer [ApiRouter - Akka HTTP]
-        HTTP_In[REST Order Endpoint]
-        SSE_LS[Light Side SSE Channel]
-        SSE_DS[Dark Side SSE Channel]
+    subgraph API_Routing_Layer ["API Routing Layer (ApiRouter - Akka HTTP)"]
+        HTTP_In["REST Order Endpoint"]
+        SSE_LS["Light Side SSE Channel"]
+        SSE_DS["Dark Side SSE Channel"]
     end
 
-    subgraph Kafka Messaging Backbone
-        T_Raw[game.orders.raw]
-        T_Val[game.orders.validated]
-        T_DLQ[game.dlq]
-        T_Bcast[game.broadcast]
-        T_Sess[game.session]
-        T_RingPos[game.ring.position]
-        T_RingDet[game.ring.detection]
+    subgraph Kafka_Messaging_Backbone ["Kafka Messaging Backbone"]
+        T_Raw["game.orders.raw"]
+        T_Val["game.orders.validated"]
+        T_DLQ["game.dlq"]
+        T_Bcast["game.broadcast"]
+        T_Sess["game.session"]
+        T_RingPos["game.ring.position"]
+        T_RingDet["game.ring.detection"]
     end
 
-    subgraph Distributed Processing Engine [Akka Typed 3-Node Cluster]
-        Stream_Cons[Kafka Order Consumer Stream]
-        
-        subgraph Sharding Region
-            Act_Unit[(UnitActor\n14 Entities)]
-            Act_Path[(PathActor\n35 Entities)]
-            Act_Reg[(RegionActor\n22 Entities)]
-        end
+    subgraph Distributed_Processing_Engine ["Distributed Processing Engine (Akka Typed 3-Node Cluster)"]
+        Stream_Cons["Kafka Order Consumer Stream"]
+        Journal["LevelDB Persistent Journal & Snapshot Store"]
+    end
 
-        subgraph Cluster Singletons
-            Act_WS[WorldStateActor\nTurn Orchestrator]
-            Act_GS[GameSessionActor\nTurn Clock & Win/Draw]
-            Act_RB[RingBearerActor\nSecret True Region]
-        end
-        
-        Journal[(LevelDB Persistent\nJournal & Snapshot Store)]
+    subgraph Sharding_Region ["Sharding Region"]
+        Sharding["Shard Region / Coordinator"]
+        Act_Unit["UnitActor (14 Entities)"]
+        Act_Path["PathActor (35 Entities)"]
+        Act_Reg["RegionActor (22 Entities)"]
+    end
+
+    subgraph Cluster_Singletons ["Cluster Singletons"]
+        ClusterSingletons["Singleton Manager"]
+        Act_WS["WorldStateActor (Turn Orchestrator)"]
+        Act_GS["GameSessionActor (Turn Clock & Win/Draw)"]
+        Act_RB["RingBearerActor (Secret True Region)"]
     end
 
     %% Client and API Connections
@@ -114,22 +121,22 @@ In Akka Typed, actor supervision is declarative and applied during the child act
 
 ```mermaid
 flowchart TD
-    Root[User Guardian / ActorSystem]
+    Root["User Guardian / ActorSystem"]
     
-    subgraph Cluster Singletons
-        GS[GameSessionActor\nSingleton Manager]
-        WS[WorldStateActor\nSingleton Manager]
-        RB[RingBearerActor\nSingleton Manager]
+    subgraph Cluster_Singletons ["Cluster Singletons"]
+        GS["GameSessionActor (Singleton Manager)"]
+        WS["WorldStateActor (Singleton Manager)"]
+        RB["RingBearerActor (Singleton Manager)"]
     end
 
-    subgraph Shard Regions & Supervisors
-        US[UnitSupervisor]
-        PS[PathSupervisor]
-        RS[RegionSupervisor]
+    subgraph Shard_Regions_Supervisors ["Shard Regions & Supervisors"]
+        US["UnitSupervisor"]
+        PS["PathSupervisor"]
+        RS["RegionSupervisor"]
         
-        UA[UnitActor Shard\n14 Instances]
-        PA[PathActor Shard\n35 Instances]
-        RA[RegionActor Shard\n22 Instances]
+        UA["UnitActor Shard (14 Instances)"]
+        PA["PathActor Shard (35 Instances)"]
+        RA["RegionActor Shard (22 Instances)"]
     end
 
     Root --> GS
@@ -148,9 +155,9 @@ flowchart TD
     style PS fill:#f9f,stroke:#333,stroke-width:2px
     style RS fill:#f9f,stroke:#333,stroke-width:2px
 
-    noteUS["Supervision Strategy:\nExponential Backoff (200ms to 30s)\nmaxRestarts = 5 per 60s\nEscalates if threshold exceeded."]
-    notePS["Supervision Strategy:\nResume on IllegalTransitionException\nExponential Backoff on others."]
-    noteRS["Supervision Strategy:\nResume on IllegalOrderException\nExponential Backoff on others."]
+    noteUS["Supervision Strategy: Exponential Backoff (200ms to 30s), maxRestarts = 5 per 60s, Escalates if threshold exceeded."]
+    notePS["Supervision Strategy: Resume on IllegalTransitionException, Exponential Backoff on others."]
+    noteRS["Supervision Strategy: Resume on IllegalOrderException, Exponential Backoff on others."]
 
     US -.-> noteUS
     PS -.-> notePS
@@ -168,28 +175,28 @@ flowchart TD
 The `UnitActor` represents a character or army on the map. Its behavior and attributes are loaded dynamically from `units.conf` at startup based on its class, strictly avoiding hardcoded identifiers in the logic.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> ACTIVE : Spawn / Reconstitute from LevelDB
-
-    state ACTIVE {
-        [*] --> Idle
-        Idle --> Moving : AssignRoute / RedirectUnit Command
-        Moving --> Idle : Step Traversed (UnitMoved Event)
-        Moving --> Idle : Movement Blocked (RouteBlocked Event)
-    }
-
-    ACTIVE --> RESPAWNING : ApplyDamage Command\n[Strength <= 0 & respawns == true]\n(UnitDefeated Event)
-    ACTIVE --> DESTROYED : ApplyDamage Command\n[Strength <= 0 & respawns == false]\n(UnitDestroyed Event)
-    ACTIVE --> ACTIVE : ApplyDamage Command\n[Strength <= 0 & indestructible == true]\n(Strength floors at 1)
-
-    state RESPAWNING {
-        [*] --> Waiting
-        Waiting --> Waiting : DecrementRespawn Command\n[respawnTurns > 0]
-        Waiting --> ACTIVE : DecrementRespawn Command\n[respawnTurns == 0]\n(UnitRespawned Event)
-    }
-
-    RESPAWNING --> CommandRejected : Any Gameplay Command Received
-    DESTROYED --> [*] : Terminated / Permanently Inactive
+flowchart TD
+    Start["[*]"] --> Active_Idle["ACTIVE: Idle State"]
+    Start --> Active_Moving["ACTIVE: Moving State"]
+    
+    Active_Idle -->|AssignRoute or RedirectUnit Command| Active_Moving
+    Active_Moving -->|"UnitMoved Event (Step Traversed)"| Active_Idle
+    Active_Moving -->|"RouteBlocked Event (Movement Blocked)"| Active_Idle
+    
+    Active_Idle -->|ApplyDamage: Strength <= 0 & respawns = true| RESPAWNING["RESPAWNING: Waiting State"]
+    Active_Moving -->|ApplyDamage: Strength <= 0 & respawns = true| RESPAWNING
+    
+    Active_Idle -->|ApplyDamage: Strength <= 0 & respawns = false| DESTROYED["DESTROYED State"]
+    Active_Moving -->|ApplyDamage: Strength <= 0 & respawns = false| DESTROYED
+    
+    Active_Idle -->|ApplyDamage: Strength <= 0 & indestructible = true| Active_Idle
+    Active_Moving -->|ApplyDamage: Strength <= 0 & indestructible = true| Active_Moving
+    
+    RESPAWNING -->|DecrementRespawn: respawnTurns > 0| RESPAWNING
+    RESPAWNING -->|DecrementRespawn: respawnTurns == 0| Active_Idle
+    
+    RESPAWNING -->|Any Gameplay Command| CommandRejected["CommandRejected State"]
+    DESTROYED --> Final["[*]"]
 ```
 
 ---
@@ -199,29 +206,25 @@ stateDiagram-v2
 The `PathActor` represents a connection between two regions. It holds the path status (`OPEN`, `THREATENED`, `BLOCKED`, `TEMPORARILY_OPEN`) and the active `surveillanceLevel` (0-3).
 
 ```mermaid
-stateDiagram-v2
-    [*] --> OPEN : Initial State
-
-    OPEN --> THREATENED : ThreatPath Command (Event: PathStatusChanged)
-    THREATENED --> OPEN : ClearPath Command (Event: PathStatusChanged)
+flowchart TD
+    Start["[*]"] --> OPEN["OPEN State"]
     
-    OPEN --> BLOCKED : BlockPath Command (Event: PathStatusChanged)
-    THREATENED --> BLOCKED : BlockPath Command (Event: PathStatusChanged)
-    BLOCKED --> OPEN : ClearPath Command\n[Blocker leaves endpoint]\n(Event: PathStatusChanged)
-
-    BLOCKED --> TEMPORARILY_OPEN : MaiaAbility Command (Gandalf)\n[Set tempOpenTurns = 2]\n(Event: PathStatusChanged)
-    OPEN --> TEMPORARILY_OPEN : MaiaAbility Command (Gandalf)\n[Set tempOpenTurns = 2]\n(Event: PathStatusChanged)
-
-    state TEMPORARILY_OPEN {
-        [*] --> ActiveTimer
-        ActiveTimer --> ActiveTimer : DecrementTempTimer Command\n[tempOpenTurns > 0]
-    }
-
-    TEMPORARILY_OPEN --> BLOCKED : DecrementTempTimer Command\n[tempOpenTurns == 0 & blocker still present]\n(Event: PathStatusChanged)
-    TEMPORARILY_OPEN --> OPEN : DecrementTempTimer Command\n[tempOpenTurns == 0 & blocker absent]\n(Event: PathStatusChanged)
-
-    any_state --> any_state : SearchPath Command\n[surveillanceLevel += 1 (max 3)]\n(Event: SurveillanceLevelChanged)
-    any_state --> any_state : MaiaAbility Command (Saruman)\n[surveillanceLevel = 3 (permanent)]\n(Event: PathCorrupted)
+    OPEN -->|ThreatPath Command| THREATENED["THREATENED State"]
+    THREATENED -->|ClearPath Command| OPEN
+    
+    OPEN -->|BlockPath Command| BLOCKED["BLOCKED State"]
+    THREATENED -->|BlockPath Command| BLOCKED
+    BLOCKED -->|ClearPath Command| OPEN
+    
+    BLOCKED -->|MaiaAbility Command (Gandalf)| TEMPORARILY_OPEN["TEMPORARILY_OPEN State"]
+    OPEN -->|MaiaAbility Command (Gandalf)| TEMPORARILY_OPEN
+    
+    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns > 0| TEMPORARILY_OPEN
+    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns == 0 & blocker present| BLOCKED
+    TEMPORARILY_OPEN -->|DecrementTempTimer: tempOpenTurns == 0 & blocker absent| OPEN
+    
+    any_state["Any State"] -->|SearchPath Command| any_state
+    any_state -->|MaiaAbility Command (Saruman)| any_state
 ```
 
 ---
@@ -235,27 +238,27 @@ Kafka is the nervous system of the architecture. It facilitates the clean separa
 ```mermaid
 flowchart LR
     subgraph Producers
-        P_HTTP[ApiRouter - HTTP]
-        P_Cons[OrderConsumer - Stream]
-        P_Act[Akka Cluster Actors]
+        P_HTTP["ApiRouter - HTTP"]
+        P_Cons["OrderConsumer - Stream"]
+        P_Act["Akka Cluster Actors"]
     end
 
-    subgraph Kafka Broker [10 Topics]
-        T1(game.orders.raw)
-        T2(game.orders.validated)
-        T3(game.dlq)
-        T4(game.broadcast)
-        T5(game.session)
-        T6(game.events.unit)
-        T7(game.events.region)
-        T8(game.events.path)
-        T9(game.ring.position)
-        T10(game.ring.detection)
+    subgraph Kafka_Broker ["Kafka Broker (10 Topics)"]
+        T1["game.orders.raw"]
+        T2["game.orders.validated"]
+        T3["game.dlq"]
+        T4["game.broadcast"]
+        T5["game.session"]
+        T6["game.events.unit"]
+        T7["game.events.region"]
+        T8["game.events.path"]
+        T9["game.ring.position"]
+        T10["game.ring.detection"]
     end
 
     subgraph Consumers
-        C_HTTP[ApiRouter - SSE]
-        C_Cons[OrderConsumer - Stream]
+        C_HTTP["ApiRouter - SSE"]
+        C_Cons["OrderConsumer - Stream"]
     end
 
     %% Producers publishing to Topics
